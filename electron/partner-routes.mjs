@@ -450,6 +450,9 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
         bridge.assertLink(get('link', link.id));
       }
       attach(link.id, connection);
+      // Legacy project links resolve names from the persisted link in
+      // decorateMembers(). Notify only after both profiles and IDs are ready.
+      if (!link.managed) onChanged(link.projectId);
       return connection;
     } catch (error) {
       if (token) await request(connection,{leave:true},undefined,2000).catch(() => {});
@@ -521,6 +524,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
           put('link', current);
         }
       });
+      if (grantChanged && !current.managed) onChanged(current.projectId);
       return { sent:batch.items.length, received:response.batch.items.length,
         more:(batch.more && batch.through>oldSent) || (response.batch.more && nextReceived>oldReceived),
         ...(response.assignments?.length && { assignments:response.assignments }),
@@ -766,7 +770,16 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     if (nodeId === identity.nodeId) fail('duplicate');
     const joined = () => store.listJoinedLinks(actor).find(l => l.hostNodeId === nodeId && l.sourceInviteId === inviteId);
     const existing = joined();
-    if (existing) { await ensureRemote(existing.id); return joined(); }
+    if (existing) {
+      // Reopening an invite must not silently discard a newly selected employee,
+      // or remove a previous one. Removal is explicit in the room's member list.
+      await ensureRemote(existing.id);
+      const current = joined(), previous = current.broughtEmployeeIdsJson;
+      if (!employeeIds.some(key => !previous.includes(key))) return current;
+      bridge.localEmployees(null,employeeIds);
+      await preview({ticket,nodeId,inviteId,token:secret});
+      return setEmployees(current.id,[...new Set([...previous,...employeeIds])],true);
+    }
     const employees = bridge.localEmployees(null, employeeIds);
     await start();
     const id = randomUUID();

@@ -327,8 +327,6 @@ fieldset { border:0; padding:0; margin:0; min-width:0; } fieldset:disabled { opa
 .prompt-chip svg:last-child { margin-left:auto; }
 .message { --author-width:clamp(48px,10%,60px); display:grid; grid-template-columns:var(--author-width) minmax(0,1fr) var(--author-width); align-items:start; gap:12px; margin:0 auto 16px; width:100%; max-width:820px; }
 .message.mine .message-author { grid-column:3; }
-.bubble { border:1px solid var(--divider); background:var(--card); overflow-wrap:anywhere; box-shadow:var(--subtle-shadow); }
-.mine .bubble { border-color:transparent; }
 .bubble p { white-space:pre-wrap; font-size:var(--fs-sm); line-height:1.8; } .bubble .badge { margin-bottom:8px; }
 .bubble details { border:0; padding:0; margin:0 0 8px; } .bubble details p { color:var(--muted); font-size:var(--fs-xs); margin-top:8px; } .bubble summary { font-size:var(--fs-xs); color:var(--muted); }
 .tool-card { display:flex; align-items:center; gap:20px; justify-content:space-between; background:var(--bg); border:1px solid var(--divider); border-radius:var(--r-sm); padding:8px 8px; font-size:var(--fs-xs); margin-top:8px; } .tool-card small { color:var(--muted); }
@@ -1035,8 +1033,12 @@ button.message-author:hover { color:var(--ui-accent-text); }
 .choice-review .trace-memory { white-space:pre-wrap; line-height:1.6; margin-top:8px; }
 .message-content>.choice-review[open] { width:min(480px,100%); }
 .avatar-profile-button { display:flex; padding:0; border-radius:var(--r-sm); }
-.bubble { position:relative; width:fit-content; max-width:100%; min-width:0; padding:8px 12px; border-radius:var(--r-lg); }
-.mine .bubble { border-radius:var(--r-lg); }
+.bubble {
+  position:relative; width:fit-content; max-width:100%; min-width:0; overflow-wrap:anywhere;
+  padding:var(--ui-space-2) var(--ui-space-3); border-radius:var(--ui-r-lg);
+  background:var(--ui-surface); border:1px solid var(--ui-border);
+}
+.mine .bubble { background:var(--ui-sunken); border:0; }
 .bubble .message-markdown p { white-space:normal; font-size:var(--fs-md); line-height:var(--ui-message-leading); }
 .message-text .message-markdown > p:not(:last-child) { margin-bottom:12px; }
 .message-content { grid-area:1 / 2; container-type:inline-size; display:flex; flex-direction:column; align-items:flex-start; min-width:0; }
@@ -1051,8 +1053,6 @@ button.message-author:hover { color:var(--ui-accent-text); }
 .message-content > .message-attachments { margin-top:8px; }
 .message-actions { display:flex; max-width:100%; flex-wrap:wrap; justify-content:flex-start; gap:4px; margin-top:4px; color:var(--muted); }
 .message-actions button { color:var(--ui-text-2); opacity:1; }
-.message-actions .message-copy { min-width:72px; justify-content:center; }
-.message.mine .message-actions { justify-content:flex-end; }
 .message-actions button { border:0; background:transparent; min-height:28px; max-width:100%; overflow-wrap:anywhere; padding:0 8px; display:inline-flex; align-items:center; gap:4px; font-size:var(--fs-xs); border-radius:var(--r-sm); }
 .message-actions button:is(:hover,:focus-visible) { background:var(--hover); color:var(--ui-text); }
 .message-selection button:is(:hover,:focus-visible):enabled { background:var(--hover); color:var(--text); }
@@ -1157,8 +1157,7 @@ button:is(.message-expand,.persona-expand,.info-tip-trigger,.meeting-speaker,.sk
 .message-markdown+.message-files { margin-top:4px; }
 .message-file { display:inline-flex; max-width:100%; align-items:center; gap:4px; vertical-align:middle; }
 /* Leave room for punctuation at the column edge without squeezing short filenames. */
-.message-markdown .message-file { max-width:min(100%,calc(100cqi - 1em)); }
-.mine .message-markdown .message-file { max-width:min(100%,calc(100cqi - 24px - 1em)); }
+.message-markdown .message-file { max-width:min(100%,calc(100cqi - 2 * var(--ui-space-3) - 2px - 1em)); }
 .bubble .message-file .message-reference { display:inline; word-break:break-all; min-width:0; min-height:var(--ui-h-sm); margin:0; padding:0; overflow-wrap:anywhere; white-space:normal; text-align:left; user-select:text; color:var(--ui-accent-text); font-weight:500; background:transparent; }
 .message-file .message-reference:is(:hover,:focus-visible) { text-decoration:underline; text-underline-offset:3px; }
 .message-file .delivery-split { flex:none; background:transparent; color:var(--ui-text-2); }
@@ -1356,8 +1355,6 @@ input::placeholder,textarea::placeholder { color:var(--text-3); }
 .conversation-title { padding:0; margin-left:0; gap:8px; }
 .conversation-title:hover { background:transparent; }
 .header-status { padding:0; background:none; color:var(--text-2); }
-.message:not(.mine) .bubble { border:0; box-shadow:none; background:none; padding:4px 0; }
-.mine .bubble { background:var(--surface-2); border:0; box-shadow:none; }
 .message-quote { background:transparent; }
 .message-quote>.text-button { justify-content:flex-start; padding:0; text-align:left; overflow-wrap:anywhere; white-space:normal; }
 .message-quote .message-markdown { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; font-size:var(--fs-xs); }
@@ -2503,6 +2500,17 @@ table:has(th:nth-child(9)):has(td[data-label]) { display:block; --table-view:rec
 }
 @container records (max-width:400px) {
   table:has(th:nth-child(3)):has(td[data-label]) { display:block; --table-view:records; }
+  /* Older WebKit supports size queries but cannot apply the style query below. */
+  .markdown-table-scroll table:has(th:nth-child(3)):has(td[data-label]) {
+    & > thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+    & > tbody, & > tbody > tr { display:block; }
+    & tr + tr { border-top:1px solid var(--ui-border-strong); }
+    & td[data-label] { display:block; padding:var(--ui-space-2); border:0; }
+    & td[data-label]::before {
+      content:attr(data-label); display:block; margin-bottom:var(--ui-space-1);
+      color:var(--ui-text-2); font-size:var(--fs-xs); font-weight:500;
+    }
+  }
 }
 @container style(--table-view:records) {
   table > thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }

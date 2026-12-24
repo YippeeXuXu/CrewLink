@@ -249,37 +249,62 @@ test('session preview, separate mention and unread badges, section count and ord
   assert.match(r.activity({}), />公司总管</);
 });
 
-test('successful plain copy changes the icon and label for 1200ms and repeated clicks restart the timer', async () => {
-  const require = createRequire(import.meta.url), state = [], timers = new Map(), writes = [];
-  let cursor, nextId = 0;
+test('message menu stays in the viewport, dismisses and reports only confirmed clipboard writes', async () => {
+  const require = createRequire(import.meta.url), state = [], notifications = [], writes = [];
+  let cursor, mount, failed = false, focused = false;
   const react = { ...require('react'),
-    useRef: value => ({ current: value }),
+    useRef(value) { const i = cursor++; return state[i] ??= { current:value }; },
     useState(initial) {
       const i = cursor++;
       if (!(i in state)) state[i] = initial;
       return [state[i], value => { state[i] = value; }];
     },
-    useEffect(callback) { const i = cursor++; state[i]?.(); state[i] = callback(); },
+    useLayoutEffect(callback) { mount = callback; },
   };
-  const r = await renderer({ TextEncoder, require: name => name === 'react' ? react : require(name),
-    window: { crewlink: { invoke: async (_, payload) => writes.push(payload.text) } },
-    setTimeout: (fn, ms) => { timers.set(++nextId, { fn, ms }); return nextId; }, clearTimeout: id => timers.delete(id) });
-  function button() {
+  const document = new EventTarget(), window = Object.assign(new EventTarget(), {
+    getSelection: () => null, innerWidth:340, innerHeight:280,
+    crewlink: { invoke: async (channel, payload) => {
+      if (failed) throw Error('clipboard unavailable');
+      writes.push([channel, payload.text]);
+    } },
+  });
+  const r = await renderer({ TextEncoder, document, window, require: name => name === 'react' ? react : require(name) });
+  function draw() {
     cursor = 0;
-    const tree = r.Message({ message: { role: 'user', text: '原文' }, data: r.preview });
-    const find = node => node?.props?.['aria-live'] === 'polite' ? node :
-      [node?.props?.children].flat().filter(Boolean).map(find).find(Boolean);
-    return find(tree).props;
+    return r.Message({ message: { role:'user', text:'原文' }, data:r.preview, notify:text=>notifications.push(text) });
   }
-  await button().onClick();
-  const copied = button();
-  assert.equal(copied.children[0].props.name, 'check');
-  assert.equal(copied.children[1], '已复制');
-  await copied.onClick();
-  button();
-  assert.deepEqual(writes, ['原文', '原文']);
-  assert.equal(timers.size, 1);
-  assert.equal(timers.get(2).ms, 1200);
-  timers.get(2).fn();
-  assert.equal(button().children[1], '复制');
+  const find = (node, compare) => !node?.props ? undefined : compare(node.props) ? node :
+    [node.props.children].flat(Infinity).map(child => find(child, compare)).find(Boolean);
+  const popup = () => find(draw(), props => props.groups);
+  function open() {
+    const row = draw();
+    row.props.ref.current = { querySelector:()=>null, focus:()=>{ focused = true; } };
+    row.props.onContextMenu({ target:{closest:()=>null}, preventDefault(){}, clientX:338, clientY:276 });
+    const component = popup(), menu = component.type(component.props);
+    const node = menu.props.ref.current = { style:{}, showPopover(){}, querySelector:()=>null,
+      contains:()=>false, getBoundingClientRect:()=>({width:196,height:212}) };
+    const cleanup = mount();
+    assert.deepEqual(node.style, {left:'136px',top:'60px'});
+    return { menu, cleanup };
+  }
+  for (const type of ['pointerdown','scroll','focusin','Escape']) {
+    const {menu,cleanup} = open();
+    if (type === 'Escape') {
+      menu.props.onKeyDown({key:'Escape', preventDefault(){}, stopPropagation(){}});
+      assert.equal(focused,true);
+    } else document.dispatchEvent(new Event(type));
+    assert.equal(popup(), undefined);
+    cleanup();
+  }
+  for (failed of [false,true]) {
+    const {menu,cleanup} = open();
+    const copy = find(menu, props => props.role === 'menuitem' && props.children === '复制');
+    const pending = copy.props.onClick();
+    assert.equal(popup(), undefined);
+    assert.equal(notifications.length, Number(failed));
+    await pending;
+    cleanup();
+  }
+  assert.deepEqual(writes, [['clipboard:writeText','原文']]);
+  assert.deepEqual(notifications, ['已复制','复制未完成，请重试']);
 });

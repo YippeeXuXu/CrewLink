@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
 import { invoke } from './api.js';
 import { copyText } from './clipboard.js';
 import { Icon } from './ui.jsx';
@@ -37,8 +37,6 @@ export async function copyPlainMessage(message, article, root) {
 
 export function useDeliveryActions(message, article, notify) {
   const working = useRef(false);
-  const [feedback, setFeedback] = useState(null);
-  useEffect(() => { if (feedback) { const timeout = setTimeout(() => setFeedback(null), 1200); return () => clearTimeout(timeout); } }, [feedback]);
   async function run(action, format) {
     if (working.current) return;
     working.current = true;
@@ -51,15 +49,13 @@ export function useDeliveryActions(message, article, notify) {
         const result = await invoke(`delivery:${action}`, { roomId: message.roomId, messageId: message.messageId, format, markup: renderedMarkup(root) });
         if (result.cancelled) return;
       }
-      if (action === 'export') notify?.('文件已保存');
-      else if (action === 'selection') notify?.('已复制');
-      else setFeedback({ text: '已复制' });
+      notify?.(action === 'export' ? '文件已保存' : '已复制');
     } catch (error) {
       const text = /invalid-save-extension/.test(String(error?.message)) ? '请保留所选格式的文件扩展名' : action === 'export' ? '未能保存文件，请重试' : '复制未完成，请重试';
-      if (notify) notify(text); else setFeedback({ text });
+      notify?.(text);
     } finally { working.current = false; }
   }
-  return { run, feedback: feedback?.text };
+  return { run };
 }
 
 const formMarker = /\[crewlink-form:([a-zA-Z0-9_.:-]{1,256})\|([^|\[\]\r\n]{1,80})\]/g;

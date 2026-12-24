@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="源码版本 v1.0.1"></a>
+  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="源码版本 v1.0.2"></a>
   <a href="LICENSE"><img src="docs/assets/readme/license.svg" alt="Apache-2.0"></a>
   <a href="#quick-start"><img src="docs/assets/readme/platforms.svg" alt="macOS 与 Windows"></a>
   <a href="docs/PRD.md"><img src="docs/assets/readme/local.svg" alt="Local-First · 本地优先"></a>
@@ -94,7 +94,7 @@
 
 ## 四、核心功能与使用边界
 
-以下能力已在 CrewLink [v1.0.1 源码](package.json)中实现。下载包的版本与所含组件以对应的发布说明为准。
+以下能力已在 CrewLink [v1.0.2 源码](package.json)中实现。下载包的版本与所含组件以对应的发布说明为准。
 
 ### 联结与跨设备协作
 

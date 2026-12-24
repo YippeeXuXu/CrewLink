@@ -130,8 +130,8 @@ async function exercise(page, app) {
     assert.equal(await app.evaluate(()=>globalThis.openedDigest===globalThis.expectedDigest),true);
     assert.equal(await page.locator('.delivery-pane').count(),0);
     const article=page.locator('article').filter({hasText:'奖金.csv'}).first();
-    await article.hover();
-    await article.getByRole('button',{name:'引用',exact:true}).click();
+    await article.locator('.bubble').click({button:'right'});
+    await article.getByRole('menuitem',{name:'引用',exact:true}).click();
     const draft=page.getByRole('textbox',{name:'消息草稿'});
     await page.getByText(/奖金.csv · 第 1 版/).first().waitFor();
     await draft.fill('更新奖金 C54，补充门店全名 B55');

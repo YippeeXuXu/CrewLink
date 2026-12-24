@@ -200,7 +200,9 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
     replaceIdentity(next){ identity=next; store.configureNodeIdentity(identity,actor); },
     redactText:text=>publicValue(text),
     onChanged:roomId=>emit({type:'partner_changed',roomId}),
-    onMessage:message=>forwardEvent({type:'message',roomId:message.roomId,visibilityScope:message.visibilityScope,audience:message.audience,fileIds:[]}),
+    onMessage:message=>forwardEvent({type:'message',roomId:message.roomId,
+      ...(!message.messageId.startsWith('partner:history:') && {message:messagePreview(message)}),
+      visibilityScope:message.visibilityScope,audience:message.audience,fileIds:[]}),
   });
   function clipboardCode(digest) {
     let text;

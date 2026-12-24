@@ -252,17 +252,20 @@ test('synced skills have read-only content while custom skill drafts stay isolat
   assert.match(textOf(custom()),/请精简后再保存/);
 });
 
-test('message menu moves optional actions off the bubble and preselects the right-clicked row', () => {
+test('message menu quotes the right-clicked row and keeps process, export and forwarding available', () => {
   for (const mine of [true, false]) {
     const message = { messageId: 'source', text: '正文', role: mine ? 'user' : 'assistant', thinking: mine ? '' : '过程记录' };
-    let selected, sources, prevented = false;
+    let selected, sources, quoted, prevented = false;
     const props = { message, data: { employees: [] }, onSelect: id => { selected = id; },
+      onQuote: source => { quoted = source; },
       onDiscuss: items => { sources = items; }, onEdit: mine ? () => {} : undefined,
       onRetry: mine ? undefined : () => {}, onPin() {}, pinned: mine };
     const draw = fixture('Message', props);
     const row = draw();
     const actions = find(row, node => node.props.className === 'message-actions');
-    assert.deepEqual(nodes(actions).filter(n => n.type === 'button').map(textOf), mine ? ['复制', '引用'] : ['复制', '引用', '过程']);
+    assert.deepEqual(nodes(actions).filter(n => n.type === 'button').map(textOf), mine ? [] : ['过程']);
+    assert.equal(button(row, '复制'), undefined);
+    assert.equal(button(row, '引用'), undefined);
     assert.equal(find(find(row, node => node.props.className === 'bubble'), n => n === actions), undefined);
     row.props.ref.current = { contains: () => false, focus() {}, getBoundingClientRect: () => ({}) };
     function open() {
@@ -273,10 +276,13 @@ test('message menu moves optional actions off the bubble and preselects the righ
     const menu = open();
     assert.ok(prevented);
     assert.deepEqual(nodes(menu).filter(n => n.props.role === 'menuitem').map(textOf), [
-      '复制纯文本', '复制富文本', '导出为 Word', '导出为 PDF', '单独讨论', '多选消息',
+      '复制', '引用', '复制富文本', '导出为 Word', '导出为 PDF', '单独讨论', '多选消息',
       ...(mine ? ['编辑重发', '取消置顶'] : ['重试', '换模型重试', '置顶消息']),
     ]);
-    button(menu, '单独讨论').props.onClick();
+    button(menu, '引用').props.onClick();
+    assert.equal(quoted, message);
+    assert.equal(find(draw(), node => node.props.groups), undefined);
+    button(open(), '单独讨论').props.onClick();
     assert.equal(sources[0], message);
     button(open(), '多选消息').props.onClick();
     assert.equal(selected, 'source');

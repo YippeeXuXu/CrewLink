@@ -137,7 +137,7 @@ test('U-134 · grouped human and owner messages keep a non-interactive identity 
 test('empty trace arrays leave no stray zero and reply previews strip basic Markdown', () => {
   const message = { ...employeeMessage, thinking: '', process: [], toolCalls: [], replyTo: { messageId: 'previous', senderName: '我', excerpt: '# **标题**\n> __重点__ ~~旧内容~~ `代码`' } };
   const html = renderMessage({ message, data });
-  assert.match(html, /引用<\/button><\/div>/);
+  assert.match(html, /title="定位引用的消息">我<\/button>/);
   assert.match(html, /<p>标题 重点 旧内容 代码<\/p>/);
   assert.doesNotMatch(html, />过程<\/button>/);
 });
@@ -160,10 +160,15 @@ test('both message authors render safe Markdown, quotes and files while keeping 
   assert.match(avatar, /aria-label="设计项目群头像，我的称呼、写作员工"/); assert.match(avatar, /data-columns="2"/);
 });
 
-test('own message actions follow the closing bubble while incoming actions remain inside it', () => {
-  assert.match(renderMessage({ message: employeeMessage, data }), /class="message-actions"[^]*?<\/div><\/div><\/article>/);
-  const mine = { ...employeeMessage, authorPrincipalId: 'local-owner:owner' };
-  assert.match(renderMessage({ message: mine, data }), /<\/p><\/div><\/div><\/div><div class="message-actions"/);
+test('owner, peer and AI messages have one bubble and no permanent copy, quote or empty action bar', () => {
+  for (const authorPrincipalId of ['local-owner:owner', 'human:peer', 'local:writer', 'peer:peer:writer']) {
+    const html = renderMessage({ message: { ...employeeMessage, authorPrincipalId }, data, onQuote() {} });
+    assert.equal((html.match(/class="bubble"/g) ?? []).length, 1);
+    assert.match(html, /aria-haspopup="menu"/);
+    assert.doesNotMatch(html, /message-actions|>(复制|引用)<\/button>/);
+  }
+  const trace = renderMessage({ message: { ...employeeMessage, hasProcess:true }, data });
+  assert.match(trace, /<\/p><\/div><\/div><\/div><div class="message-actions"[^]*?>过程<\/button>/);
 });
 
 test('owner mentions distinguish explicit mentions from self-authored text and email addresses', () => {

@@ -202,7 +202,7 @@ export function TraceContent({ message: summary }) {
 }
 function MessageMenu({ point, close, groups }) {
   const menu = useRef(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = menu.current;
     node.showPopover();
     const { width, height } = node.getBoundingClientRect();
@@ -243,7 +243,7 @@ function MessageMenu({ point, close, groups }) {
     {groups.map(group => group.filter(Boolean)).filter(group => group.length).map(group =>
       <div role="group" key={group[0][0]}>{group.map(([label, action]) =>
         <button type="button" key={label} role="menuitem" tabIndex={-1} onClick={() => {
-          close(null); point.trigger.focus({ preventScroll: true }); action();
+          close(null); point.trigger.focus({ preventScroll: true }); return action();
         }}>{label}</button>)}</div>)}
   </div>;
 }
@@ -273,7 +273,7 @@ export function MessageText({ text, highlighted, actions, initiallyExpanded = fa
 
 export function Message({ references, onAuthor, grouped, initiallyExpanded, message, data, external, onQuote, onJump, onPin, pinned, onEdit, onDiscuss, onRetry, onResume, onSelect, selected, onDeliveryOpen, onAction, notify, streaming = false, highlighted }) {
   const [trace, setTrace] = useState(false), [point, setPoint] = useState(null), article = useRef();
-  const { run, feedback } = useDeliveryActions(message, article, notify);
+  const { run } = useDeliveryActions(message, article, notify);
   const { text, cards } = messageActions(message);
   if (streaming || (!text && !message.attachments?.length && !cards.length)) return null;
   const paths = deliveredPaths(message);
@@ -344,10 +344,8 @@ export function Message({ references, onAuthor, grouped, initiallyExpanded, mess
       </>}
     </div>)}
     <ActionCards cards={cards} onAction={onAction} notify={notify} />
-    {!selecting && <div className="message-actions" role="group" aria-label="消息操作">
-      <button type="button" className="message-copy" onClick={copyPlain} aria-live="polite"><Icon name={feedback === '已复制' ? 'check' : 'copy'} size={13} />{feedback || '复制'}</button>
-      <button type="button" onClick={() => onQuote(message)}><Icon name="quote" size={13} />引用</button>
-      {!author.mine && hasTrace && <button type="button" onClick={() => setTrace(true)}><Icon name="activity" size={13} />过程</button>}
+    {!selecting && !author.mine && hasTrace && <div className="message-actions" role="group" aria-label="消息操作">
+      <button type="button" onClick={() => setTrace(true)}><Icon name="activity" size={13} />过程</button>
     </div>}
   </>;
   return <article ref={article} tabIndex={selecting ? -1 : 0} aria-haspopup={selecting ? undefined : 'menu'} data-message-id={message.messageId}
@@ -364,8 +362,8 @@ export function Message({ references, onAuthor, grouped, initiallyExpanded, mess
       : <div className="message-author">{identity}</div>}
     <div className="message-content" inert={selecting || undefined}>{body}</div>
     {point && !selecting && <MessageMenu point={point} close={setPoint} groups={[
-      [point.text && ['复制选中文字', () => run('selection', point.text)], ['复制纯文本', copyPlain],
-        canExport && ['复制富文本', () => run('copy', 'rich')], canExport && ['导出为 Word', () => run('export', 'docx')],
+      [point.text && ['复制选中文字', () => run('selection', point.text)], ['复制', copyPlain], onQuote && ['引用', () => onQuote(message)]],
+      [canExport && ['复制富文本', () => run('copy', 'rich')], canExport && ['导出为 Word', () => run('export', 'docx')],
         canExport && ['导出为 PDF', () => run('export', 'pdf')]],
       [onDiscuss && ['单独讨论', () => onDiscuss([message])], onSelect && ['多选消息', () => onSelect(message.messageId)]],
       [onEdit && ['编辑重发', () => onEdit(message)], onRetry && ['重试', () => onRetry(message, false)],

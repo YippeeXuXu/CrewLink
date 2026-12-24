@@ -283,7 +283,11 @@ export function projectBridge({ store, actor, onMessage, onChanged = () => {}, r
         }
         if (!run) continue;
       }
-      const audience = row.members.map(m => m.principalId).filter(p => p === owner || p.startsWith('local:'));
+      // Match WorkspaceStore's local mirror. The joined room contains only
+      // local members and this host's display-only roster. On a legacy link
+      // the same project may include other devices, so keep just the source.
+      const audience = row.members.map(m => m.principalId).filter(p => managedGuest ||
+        p === owner || p.startsWith('local:') || (!link.host && p === human(link)));
       if (link.host) for (const other of links()) {
         if (other.host && other.inviteId === link.inviteId && !other.revoked && granted(row, human(other))) audience.push(...principals(other).filter(p => granted(row,p)));
       }

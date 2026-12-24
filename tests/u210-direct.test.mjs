@@ -9,10 +9,12 @@ import { createNodeIdentity } from '../packages/core/contracts/actor.mjs';
 import { createCrewLinkRuntime } from '../packages/runtime/index.mjs';
 import { partnerRoutes, PARTNER_SCHEMAS } from '../electron/partner-routes.mjs';
 import { validateSchema } from '../electron/ipc-router.mjs';
+import { joinedMembers } from '../apps/desktop/joined-members.js';
+import { hostMentionMembers } from '../packages/shared/project-mentions.js';
 
 const actor = {kind:'local-owner',callerId:'owner'};
 const owner = 'local-owner:owner';
-function side(t, label) {
+function side(t, label, onChanged) {
   const dataDir = mkdtempSync(join(tmpdir(),'crewlink-u210-'));
   const runtime = createCrewLinkRuntime({dataDir,secretService:{get:() => 'test-key'}});
   runtime.initialize(actor);
@@ -23,7 +25,7 @@ function side(t, label) {
   writeFileSync(join(dataDir,'node-identity.pem'),key.export({format:'pem',type:'pkcs8'}),{mode:0o600});
   const identity = createNodeIdentity(createPublicKey(key).export({format:'pem',type:'spki'}));
   store.configureNodeIdentity(identity,actor);
-  const routes = partnerRoutes({runtime,dataDir,identity,actor,loopback:true});
+  const routes = partnerRoutes({runtime,dataDir,identity,actor,loopback:true,onChanged});
   t.after(async () => {
     await routes.close();
     await runtime.close();
@@ -37,6 +39,57 @@ function side(t, label) {
     visibilityScope:'room_public', audience:store.getProject(roomId).members.map(m => m.principalId),...patch},actor);
   return {store,routes,call,send,nodeId:identity.nodeId};
 }
+
+test('U-213 · 再次使用项目码带入员工后，双方成员栏与提及列表保留各自同 ID 的员工', async t => {
+  const host = side(t,'发起人'), guest = side(t,'来宾');
+  const room = host.store.createProject({name:'协作群',includeSteward:true},actor);
+  guest.store.updateEmployee('steward',{name:'来宾管家'},actor);
+  const invite = host.store.createInvite({kind:'project_group',projectId:room.id,accessLevel:'participate',
+    ticket:await host.routes.ticket()},actor);
+  const payload = guest.store.invitePayload(invite.inviteCode,actor);
+  const initial = await guest.routes.joinRemote(payload,[]);
+  await assert.rejects(guest.routes.joinRemote({...payload,secret:'0'.repeat(64)},['steward']));
+  assert.equal(host.store.getProject(room.id).members.length,3);
+  const joined = await guest.routes.joinRemote(payload,['steward']);
+  assert.equal(joined.id,initial.id);
+  assert.deepEqual((await guest.routes.joinRemote(payload)).broughtEmployeeIdsJson,['steward']);
+  const left = host.store.getProject(room.id), right = guest.store.getProject(joined.roomId);
+  host.routes.decorateMembers([left]);
+  const a = hostMentionMembers(left,host.store.listEmployees());
+  const b = joinedMembers(right,joined,guest.store.listEmployees(),guest.store.getUserProfile());
+  for (const [project, mentions, node, name] of [[left,a,guest.nodeId,'来宾管家'],[right,b,host.nodeId,'默认管家']]) {
+    const id = 'peer:' + node + ':steward';
+    assert.equal(project.members.length,4);
+    assert.equal(project.members.find(m => m.principalId === id).name,name);
+    assert.equal(mentions.find(m => m.id === id).name,name);
+    assert.equal(mentions.find(m => m.id === id).callable,false);
+    assert.ok(mentions.some(m => m.id === 'steward'));
+  }
+});
+
+test('U-213 · 传统直连增减和改名仅在新名册可以回读后通知加入方刷新，不依赖新消息', async t => {
+  const host = side(t,'发起人'), snapshots = [];
+  const guest = side(t,'加入方',id => {
+    const room = guest.store.getProject(id);
+    guest.routes.decorateMembers([room]);
+    snapshots.push(room.members.filter(m => m.principalId.startsWith('peer:')).map(m => m.name));
+  });
+  const projectId = host.store.createProject({name:'项目',includeSteward:true},actor).id;
+  const roomId = guest.store.createProject({name:'本地项目'},actor).id;
+  const invite = await host.call('invite',{projectId,employeeIds:[],allowEmployees:true,
+    expiresAt:Date.now()+60000,maxUses:1,access:'participate'});
+  const {id} = await guest.call('join',{code:invite.code,projectId:roomId,employeeIds:[],allowEmployees:true});
+  assert.deepEqual(snapshots.at(-1),['默认管家']);
+  snapshots.length = 0;
+  host.store.updateEmployee('steward',{name:'新名字'},actor);
+  await guest.call('sync',{id});
+  await host.store.setMember(projectId,'local:steward',null,actor);
+  await guest.call('sync',{id});
+  await host.store.setMember(projectId,'local:steward','executor',actor);
+  await guest.call('sync',{id});
+  await guest.call('sync',{id});
+  assert.deepEqual(snapshots,[['新名字'],[],['新名字']]);
+});
 
 test('U-210 双端工作区与真实协议握手（内存传输）· 预览、分页历史、随行员工同权、动态撤回和退群',async t => {
   const host = side(t,'发起人'), guest = side(t,'来访者');

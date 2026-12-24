@@ -175,6 +175,28 @@ function fileReplyStream(steps, seen = []) {
   };
 }
 
+test('U-213 · 双方依次点名各自管家，接收方只看到已授权的公开正文', {timeout:40000}, async t => {
+  const {a,b} = fixture(t,{streamFn:fileReplyStream(['甲','乙'].map(label => ({
+    text:label+'已确认 <analysis>内部方案</analysis><tool_result>工具内容</tool_result>\n/Users/private/example.txt\ntoken=secretValue test-only-secret',
+  })))});
+  a.send('未共享的旧话题');
+  const {id} = await b.join((await a.invite()).code);
+  for (const [sender,receiver,expected] of [[a,b,'甲已确认'],[b,a,'乙已确认']]) {
+    const run = sender.runtime.engine.startRun({projectId:sender.projectId,employeeId:'steward',text:'@默认管家 请确认'},actor);
+    await run.completion;
+    assert.equal(sender.runtime.runLedger.getRun(run.runId).status,'committed');
+    await b.call('sync',{id});
+    await b.call('sync',{id});
+    const replies = receiver.events.filter(m=>m.role==='assistant');
+    assert.equal(replies.length,1);
+    assert.equal(replies[0].authorPrincipalId,'peer:'+sender.identity.nodeId+':steward');
+    assert.ok(replies[0].text.startsWith(expected));
+    assert.doesNotMatch(JSON.stringify(receiver.events),/未共享|内部核对思路|内部方案|工具内容|private|secretValue|test-only-secret/);
+    assert.deepEqual(replies[0].process,[]);
+    assert.deepEqual(replies[0].attachments,[]);
+  }
+});
+
 test('project file replies send only authorized text and recheck the assignment grant before delivery', { timeout:40000 }, async t => {
   const relPath = '报价.txt', hold = Promise.withResolvers();
   const { a, b } = fixture(t, { streamFn:fileReplyStream([

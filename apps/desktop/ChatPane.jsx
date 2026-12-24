@@ -233,6 +233,8 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     [project, joined, data.employees, data.userProfile]);
   const available = useMemo(() => project?.joinedLinkId ? roster.filter(person => person.callable) : roster.filter(person => !person.remote), [project, roster]);
   const hostWithPartners = Boolean(project && !project.joinedLinkId && roster.length > available.length);
+  const memberPicker = hostWithPartners || Boolean(joined);
+  const canMentionAll = !joined && roster.length > 1;
   const recipient = project
     ? (!joined && draft.target === ALL_MENTION_ID && available.length > 1 ? { id: ALL_MENTION_ID, name: '所有人', status: 'active' } : available.find(e => e.id === draft.target) ?? defaultProjectRecipient(project, data.employees))
     : employee;
@@ -268,13 +270,13 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   const mention = activeMention?.query;
   const mentionOpen = Boolean(project && mention !== undefined && !dismissedMention && !closed && !sending);
   const mentionItems = mentionOpen ? [
-    ...(!joined && available.length > 1 ? [{ id: ALL_MENTION_ID, label: '所有人', description: hostWithPartners ? `提及 ${roster.length} 位成员 · 安排 ${available.length} 位本方员工` : `同时通知全部 ${available.length} 位成员` }] : []),
+    ...(canMentionAll ? [{ id: ALL_MENTION_ID, label: '所有人', description: hostWithPartners ? `提及 ${roster.length} 位成员 · 安排 ${available.length} 位本方员工` : `同时通知全部 ${available.length} 位成员` }] : []),
     ...roster.map(e => ({ id: e.id, label: e.name, description: e.badge === '外部员工' && e.partnerName ? e.badge + ' · ' + e.partnerName : e.badge ?? e.role })),
   ].filter(item => item.label.toLocaleLowerCase().includes(mention.toLocaleLowerCase()) ||
     (item.id === ALL_MENTION_ID && mention.toLowerCase() === 'all')) : [];
   const {ids:mentions, targets:textMentions, externalIds, ambiguous} = useMemo(() =>
     projectMentions(project ? draft.text : '', roster, Boolean(joined)), [project,roster,draft.text,joined]);
-  const namedRecipients = (hostWithPartners ? mentions : textMentions).map(id=>roster.find(person=>person.id===id)?.name).filter(Boolean);
+  const namedRecipients = mentions.map(id=>roster.find(person=>person.id===id)?.name).filter(Boolean);
   const resolvedTargets = project
     ? (mentions.length || ambiguous ? textMentions : recipient?.id === ALL_MENTION_ID ? available.map(e => e.id) : recipient ? [recipient.id] : [])
     : (recipient ? [recipient.id] : []);
@@ -1218,13 +1220,14 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
             onClick={schedule}><Icon name="clock" size={16}/></button>}
           {namedRecipients.length>1 ? <small className="composer-recipients" title={'根据消息中的 @ 发送给 ' + namedRecipients.join('、')} role="status">
             {namedRecipients.map(name=>'@'+name).join(' ')}
-          </small> : project && !viewOnly && (hostWithPartners || available.length > 0) ? <CustomSelect label={hostWithPartners ? '提及成员' : '回复员工'}
-            value={(hostWithPartners ? mentions : textMentions)[0] ?? recipient?.id ?? ''} disabled={closed || sending || optimization.running || (!hostWithPartners && textMentions.length>0)}
-            options={[...(joined || !available.length ? [{value:'',label:'群聊'}] : available.length > 1 ? [{ value: ALL_MENTION_ID, label: '@所有人' }] : []),
-              ...(hostWithPartners ? roster : available).map(e => ({ value:e.id, label:'@' + e.name + (hostWithPartners ? ' · ' + e.badge +
+          </small> : project && !viewOnly && roster.length > 0 ? <CustomSelect label={memberPicker ? '提及成员' : '回复员工'}
+            value={mentions[0] ?? recipient?.id ?? ''} disabled={closed || sending || optimization.running || (!memberPicker && textMentions.length>0)}
+            options={[...(joined || !available.length ? [{value:'',label:'群聊'}] : []),
+              ...(canMentionAll ? [{ value: ALL_MENTION_ID, label: '@所有人' }] : []),
+              ...roster.map(e => ({ value:e.id, label:'@' + e.name + (memberPicker ? ' · ' + e.badge +
                 (e.badge === '外部员工' && e.partnerName ? ' · ' + e.partnerName : '') : '') }))]}
             onChange={target => {
-              if (!hostWithPartners || !target) { updateDraft({target,recipients:undefined}); return; }
+              if (!memberPicker || !target) { updateDraft({target,recipients:undefined}); return; }
               const name = target === ALL_MENTION_ID ? '所有人' : roster.find(e => e.id === target)?.name;
               if (!name || mentions.includes(target)) return;
               const text = [draft.text.trimEnd(), '@' + name + ' '].filter(Boolean).join(' ');

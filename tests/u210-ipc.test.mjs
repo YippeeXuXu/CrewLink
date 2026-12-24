@@ -425,6 +425,62 @@ test('U-210 · 公开正文保留学习链接，过滤内嵌推理、工具、�
   assert.doesNotMatch(safe.text,/Hidden|plan.txt|Private Folder|Users/);
 });
 
+for (const direction of ['发起方','加入方']) test('U-213 · '+direction+'有历史时点名本方 AI，公开回复跨端落库、通知且不重复',async t => {
+  const host = await desktop(t,'老师'), guest = await desktop(t,'来宾');
+  const helper = host.store.createEmployee({name:'讲师',role:'讲师'},owner);
+  const project = host.store.createProject({name:'共同学习',includeSteward:true,memberIds:[helper.id]},owner);
+  const projectId = project.id;
+  const privateSource = host.store.appendMessage({roomId:projectId,text:'入群前内部草案',role:'user',visibilityScope:'room_public',
+    audience:project.members.map(m=>m.principalId)},owner);
+  const {inviteCode} = await host.call('link:createInvite',{kind:'project_group',projectId,accessLevel:'coordinate'});
+  const joined = await guest.call('link:joinByCode',{inviteCode,broughtEmployeeIds:['steward']});
+  const sync = () => guest.call('partner:sync',{id:joined.id});
+  const hostSide = direction === '发起方';
+  const [sender,receiver,roomId,remoteId] = hostSide ? [host,guest,projectId,joined.roomId] : [guest,host,joined.roomId,projectId];
+  const remoteRows = async () => (await receiver.call('chat:listMessages',{projectId:remoteId,page:true})).messages;
+  const result = hostSide ? '老师已完成' : '来宾已完成';
+  // A real, received, public turn precedes the assignment on both sides.
+  if (hostSide) await guest.call('chat:send',{projectId:joined.roomId,text:'共享讨论开场'});
+  else await host.call('chat:send',{projectId,text:'@来宾 共享讨论开场'});
+  await sync();
+  assert.ok(sender.store.listMessages(roomId).some(m=>m.text.includes('共享讨论开场')));
+  receiver.events.length = 0;
+  const run = await sender.call('chat:send',{projectId:roomId,text:'@默认管家 请确认',employeeId:'steward'});
+  await until(()=>sender.runtime.runLedger.getRun(run.runId)?.status==='committed');
+  await sync();
+  await sync();
+  const received = (await remoteRows()).filter(m=>m.text===result);
+  assert.equal(received.length,1);
+  assert.equal(received[0].role,'assistant');
+  assert.match(received[0].authorPrincipalId,/^peer:[a-f0-9]{64}:steward$/);
+  assert.ok(receiver.store.getMessage(received[0].messageId));
+  assert.equal(receiver.events.filter(e=>e.type==='message' && e.roomId===remoteId &&
+    e.message?.messageId===received[0].messageId && e.message.text===result).length,1);
+  assert.doesNotMatch(JSON.stringify(received),/禁止跨端传输|内部草案/);
+  assert.match(JSON.stringify(sender.requests),/共享讨论开场/);
+  assert.doesNotMatch(JSON.stringify(sender.requests),/入群前内部草案/);
+  assert.equal(receiver.requests.length,0);
+  if (hostSide) {
+    const {message:quote} = await guest.call('chat:send',{projectId:joined.roomId,
+      text:'收到公开答复',replyTo:{messageId:received[0].messageId}});
+    assert.equal(quote.replyTo.messageId,received[0].messageId);
+    await sync();
+    const ack = host.store.listMessages(projectId).find(m=>m.text==='收到公开答复');
+    assert.equal(ack.replyTo,null);
+    const all = await host.call('chat:send',{projectId,text:'@所有人 再确认',employeeIds:['steward',helper.id]});
+    await until(()=>all.runs.every(r=>host.runtime.runLedger.getRun(r.runId)?.status==='committed'));
+    await sync();
+    assert.equal((await remoteRows()).filter(m=>m.text===result).length,3);
+    const restricted = await host.call('chat:send',{projectId,text:'请私下复核这条旧草案',employeeId:'steward',
+      replyTo:{messageId:privateSource.messageId}});
+    await until(()=>host.runtime.runLedger.getRun(restricted.runId)?.status==='committed');
+    await sync();
+    assert.ok(!host.store.replyForRun(projectId,restricted.runId).audience.some(id=>id.startsWith('human:')));
+    assert.equal((await remoteRows()).filter(m=>m.text===result).length,3);
+    assert.doesNotMatch(JSON.stringify(await remoteRows()),/内部草案|私下复核/);
+  }
+});
+
 function patchEndpoint(t, patch) {
   const build = iroh.Endpoint.builder;
   t.mock.method(iroh.Endpoint,'builder',() => {

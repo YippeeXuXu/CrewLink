@@ -1672,7 +1672,6 @@ export class AgentEngine {
     // A synchronous fan-out shares the database read. Visibility stays employee-specific.
     batch.history ??= this.#store.listMessages(roomId).filter(message => message.messageId !== input.triggerMessageId);
     const visibleHistory = this.#visible(ctx, batch.history, cap);
-    ctx.sharedHistory = visibleHistory.find(m => m.messageId.startsWith('partner:history:'))?.messageId;
     // A direct upload and its original responses may predate an employee.
     // Keep those old messages out of automatic recall for a fresh assignment
     // without discarding unrelated history or broadening any quoted message.
@@ -1683,6 +1682,22 @@ export class AgentEngine {
       if (priorUploads.size) automaticHistory = visibleHistory.filter(row=>
         !priorUploads.has(row.messageId) && !priorUploads.has(row.originMessageId));
     }
+    // Before recall and checkpoint selection, omit old public conversation
+    // outside the current partners' audience. Keep file provenance, explicit
+    // quotes and scoped drafts so they still constrain replies and handoffs.
+    if (projectId && actor.kind === 'local-owner' && !parent && !input.forwarded &&
+        !input.resume && !input.revision && !attachments.length) {
+      const partners = ctx.publicAudience.filter(id => id.startsWith('human:'));
+      if (partners.length) {
+        const localOwner = principalOf(actor);
+        automaticHistory = automaticHistory.filter(row =>
+          row.visibilityScope !== 'room_public' || row.fileIds?.length || row.attachments?.length ||
+          row.messageId === input.replyTo?.messageId ||
+          (row.roomBroadcast === false && row.role === 'user' && row.authorPrincipalId === localOwner && !row.replyTo) ||
+          partners.every(id => row.audience.includes(id)));
+      }
+    }
+    ctx.sharedHistory = automaticHistory.find(m => m.messageId.startsWith('partner:history:'))?.messageId;
     ctx.lightMode = Boolean(lightMode);
     const employee = this.#store.getEmployee(employeeId);
     const config = this.#store.resolveEmployeeModel(employee);

@@ -20,10 +20,12 @@ test('search scrolls the first visible text range across inline nodes to the upp
   assert.equal(element.scrollTop,960);
 });
 
-test('resting message actions use opaque secondary text and reserve copy feedback width',()=>{
+test('process stays legible and incoming bubbles keep their outline and shared insets',()=>{
   const css=readFileSync(new URL('../apps/desktop/styles.css',import.meta.url),'utf8');
   assert.match(css,/\.message-actions button \{ color:var\(--ui-text-2\); opacity:1;/);
-  assert.match(css,/\.message-actions \.message-copy \{ min-width:72px/);
+  assert.match(css,/\.bubble \{[^}]*padding:var\(--ui-space-2\) var\(--ui-space-3\);[^}]*background:var\(--ui-surface\); border:1px solid var\(--ui-border\)/);
+  assert.match(css,/\.mine \.bubble \{ background:var\(--ui-sunken\); border:0;/);
+  assert.doesNotMatch(css,/\.message:not\(\.mine\) \.bubble\s*\{[^}]*(?:background:none|border:0)/);
   assert.doesNotMatch(css,/\.message-actions[^{}]*\{[^}]*opacity:\s*0?\./);
 });
 

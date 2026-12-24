@@ -35,24 +35,34 @@ async function exercise() {
     return until(() => {
       const viewport = pane.getBoundingClientRect();
       const line = last.querySelector('.message-markdown > :last-child').getBoundingClientRect();
-      const bar = last.querySelector('.message-actions').getBoundingClientRect();
-      const gap = viewport.bottom - bar.bottom, distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+      const bubble = last.querySelector('.bubble').getBoundingClientRect();
+      const bar = last.querySelector('.message-actions')?.getBoundingClientRect();
+      const gap = viewport.bottom - (bar ?? bubble).bottom, distance = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
       measurements[label] = {distance, gap, scrollHeight:pane.scrollHeight};
       return Math.abs(distance) <= 1 && gap >= 12 && gap <= 40 && !find('.chat-reading-actions') &&
-        line.top >= viewport.top && line.bottom <= bar.top && bar.height >= 28;
+        line.top >= viewport.top && line.bottom <= bubble.bottom &&
+        (last.classList.contains('mine') ? !bar : bar && bar.top >= bubble.bottom && bar.height >= 28);
     }, label + ' 末行、操作栏或底部间距异常');
   }
   root.render(createElement(Pane, {key:'sent'}));
   await until(() => find('.mine .message-expand[aria-expanded=true]'), '本人长消息未展开');
   await checkEnd('sent');
   rows.push({roomId, messageId:'reply', seq:2, role:'assistant', hasProcess:true, authorPrincipalId:'local:steward',
-    createdAt:Date.now(), text:'门店核对情况。\n\n'.repeat(48) + '回复末行。'});
+    createdAt:Date.now(), text:'门店核对情况。\n\n'.repeat(48) +
+      '> 核对结果\n\n```js\n' + 'veryLongIdentifier'.repeat(24) + '\n```\n\n' +
+      '|甲|乙|丙|丁|戊|己|\n|---|---|---|---|---|---|\n|1|2|3|4|5|6|\n\n回复末行。'});
   // Reopening history folds the prompt, leaving its table far below the fold.
   root.render(createElement(Pane, {key:'history'}));
   await until(() => find('.mine .collapsed thead') && find('.message:last-child .message-expand[aria-expanded=true]'), '历史折叠状态异常');
   const cell = find('.mine .collapsed td[data-label]');
   if (!cell || getComputedStyle(cell).display !== 'block') throw Error('未触发窄列布局，无法验证折叠的表格');
   await checkEnd('history');
+  const incoming = find('.message:last-child .bubble');
+  for (const selector of ['blockquote', '.markdown-code-block', 'pre', '.markdown-table-scroll']) {
+    const child = incoming.querySelector(selector);
+    if (!child || child.scrollWidth > child.clientWidth + 1 || child.getBoundingClientRect().right > incoming.getBoundingClientRect().right)
+      throw Error('回复气泡内容超宽或缺失 ' + selector);
+  }
   const prompt = find('.mine .message-expand');
   for (const state of ['true','false']) {
     prompt.click();

@@ -87,3 +87,49 @@ test('U-210 · 编辑途中外部伙伴退出，草稿和重启恢复都不能�
   await restored.button('发送').props.onClick();
   assert.equal(restored.calls.some(c=>c.method==='chat:send'),false);
 });
+
+test('U-213 · 加入方工具栏与键入 @ 显示同一名单，发言档可提及对方员工但不能派单', async t => {
+  const h = harness(t);
+  const link = {id:'joined', roomId:project.id, accessLevel:'participate', connectionStatus:'connected', broughtEmployeeIdsJson:[]};
+  const teacher = {principalId:'peer:host:writer', name:'主讲老师', role:'executor', assignable:false};
+  const room = {...project, joinedLinkId:link.id, members:[project.members[0],
+    {principalId:'human:host',name:'发起人',role:'owner'}, teacher]};
+  h.props.data.joinedLinks = [link];
+  h.switchRoom({projectId:project.id},undefined,room);
+  await h.settle();
+  const select = () => h.one('select', n => n.props.label === '提及成员').props;
+  const type = value => h.one('textarea').props.onChange({target:{value}});
+  const send = async () => {
+    await h.button('发送').props.onClick();
+    await h.settle();
+    return h.calls.filter(c=>c.method==='chat:send').at(-1).payload;
+  };
+  assert.match(select().options.find(o => o.value === teacher.principalId).label, /@主讲老师 · 对方员工$/);
+  select().onChange(teacher.principalId);
+  const post = await send();
+  assert.equal(post.text,'@主讲老师 ');
+  assert.equal(post.remoteEmployeeIds,undefined);
+  assert.equal(post.employeeId,undefined);
+  h.props.data.joinedLinks = [{...link,broughtEmployeeIdsJson:[writer.id]}];
+  h.switchRoom({projectId:project.id},undefined,{...room,members:[...room.members,project.members[1]]});
+  type('＠');
+  const menu = h.one('mention-menu').props.items;
+  assert.deepEqual(plain(select().options.filter(o => o.value).map(o => o.value)),plain(menu.map(o => o.id)));
+  assert.match(select().options.find(o => o.value === writer.id).label, /@写作员工 · 本方员工/);
+  type('');
+  select().onChange(writer.id);
+  assert.equal((await send()).employeeId,writer.id);
+});
+
+test('U-213 · 发起方只带一名员工时也能从两个入口提及所有人，派单限本方员工', async t => {
+  const {type,menu,select,send} = await host(t,[...project.members.slice(0,2),partner,helper]);
+  type('@');
+  const all = menu().items.find(o => o.label === '所有人');
+  assert.equal(all.description,'提及 3 位成员 · 安排 1 位本方员工');
+  type('');
+  select().onChange(select().options.find(o => o.label === '@所有人').value);
+  const post = await send();
+  assert.equal(post.text,'@所有人 ');
+  assert.equal(post.employeeId,writer.id);
+  assert.equal(post.remoteEmployeeIds,undefined);
+});
