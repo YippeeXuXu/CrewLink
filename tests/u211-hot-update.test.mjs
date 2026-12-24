@@ -10,7 +10,8 @@ import { createPackage } from '@electron/asar';
 import electron from 'electron';
 import { canonicalPayload, compareVersions, createHotUpdater, DEFAULT_UPDATE_SOURCE, isUpdateUrl, MAX_PACKAGE,
   sha256, unpackUpdate, verifyManifest } from '../packages/runtime/hot-updater.mjs';
-import { keygen } from '../scripts/build-hot-update.mjs';
+import { buildHotUpdate, keygen } from '../scripts/build-hot-update.mjs';
+import { baseAbi } from '../scripts/protect-release.mjs';
 import { verifyRelease } from '../scripts/verify-release.mjs';
 
 const baseVersion = JSON.parse(readFileSync('package.json')).version;
@@ -96,6 +97,73 @@ test('U-211 · 真实 CLI 签名、加固 ASAR 与 Electron 字节码启动、�
   boot(version,'crash');
   boot(baseVersion,'confirm');
   assert.match(createHotUpdater(config).status().rollbackReason,/启动未完成/);
+});
+
+test('热更新 CLI · 在原生 Electron 准备无私钥业务包，签名时拒绝改标平台、修改版本或替换内容', async t => {
+  const dir = scratch(t), keyFile = join(dir,'release.pem'), out = join(dir,'unsigned');
+  const target = process.platform+'-'+process.arch;
+  const other = target === 'win32-x64' ? 'darwin-arm64' : 'win32-x64';
+  const env = {...process.env,CREWLINK_DATA_DIR:dir};
+  delete env.CREWLINK_UPDATE_PRIVATE_KEY;
+  const cli = (...args) => execFileSync(process.execPath,['scripts/build-hot-update.mjs',...args],
+    {env,stdio:'pipe',timeout:90000,encoding:'utf8'});
+  const log = cli('--prepare','--target',target,'--base-abi',baseAbi(),'--out-dir',out);
+  const filename = 'crewlink-'+baseVersion+'-'+target+'.gz', nativePackage = join(out,filename);
+  const body = readFileSync(nativePackage), nativeSha256 = sha256(body);
+  assert.ok(log.includes(nativeSha256) && log.includes(baseAbi()));
+  assert.ok(!existsSync(join(out,'update-manifest.json')));
+  keygen(keyFile);
+  const args = {keyFile,outDir:dir,nativePackage,nativeSha256};
+  await assert.rejects(buildHotUpdate({target:other,keyFile,outDir:dir}),/--native-package/);
+  await assert.rejects(buildHotUpdate({...args,target:'win32-arm64'}),/--target/);
+  await assert.rejects(buildHotUpdate({...args,baseAbi:baseAbi(other)}),/--base-abi/);
+  await assert.rejects(buildHotUpdate({...args,nativeSha256:undefined}),/--native-sha256/);
+  await assert.rejects(buildHotUpdate({...args,nativeSha256:'0'.repeat(64)}),/SHA-256/);
+  await assert.rejects(buildHotUpdate({...args,target:other}),/平台、底座或版本/);
+  await assert.rejects(buildHotUpdate({...args,version:'99.99.99'}),/平台、底座或版本/);
+  assert.ok(!existsSync(join(dir,'update-manifest.json')));
+  cli('--target',target,'--native-package',nativePackage,'--native-sha256',nativeSha256,
+    '--key-file',keyFile,'--out-dir',dir);
+  const m = verifyManifest(JSON.parse(readFileSync(join(dir,'update-manifest.json'))),readFileSync(keyFile+'.pub'));
+  assert.equal(m.baseAbi,baseAbi());
+  assert.deepEqual(readFileSync(join(dir,filename)),body);
+});
+
+test('双端清单 · 使用模拟平台包验证签名合并、1.0.0 底座精确选包、下载和启动复验', async t => {
+  const dir = scratch(t), keyFile = join(dir,'release.pem'), otherTarget = join(dir,'update-manifest.json');
+  keygen(keyFile);
+  const targets = ['darwin-arm64','win32-x64'], bodies = new Map();
+  for (const target of targets) {
+    const abi = baseAbi(target);
+    assert.match(abi,new RegExp('^v1-'+target+'-electron-[0-9.]+-[a-f0-9]{24}$'));
+    // Fixtures exercise packaging and selection only. No foreign bytecode is executed here.
+    const metadata = Buffer.from(JSON.stringify({baseAbi:abi,version:'1.0.1'})).toString('base64');
+    const body = archive([['payload.json',metadata],...files.slice(1)]);
+    const nativePackage = join(dir,target+'.gz');
+    writeFileSync(nativePackage,body);
+    const {filename,manifest} = await buildHotUpdate({keyFile,target,baseAbi:abi,version:'1.0.1',minBaseVersion:'1.0.0',
+      nativePackage,nativeSha256:sha256(body),outDir:dir,otherTarget:bodies.size ? otherTarget : undefined});
+    assert.equal(filename,'crewlink-1.0.1-'+target+'.gz');
+    assert.ok(manifest.url.endsWith('/'+filename));
+    bodies.set(manifest.url,readFileSync(join(dir,filename)));
+  }
+  const document = JSON.parse(readFileSync(otherTarget)), pub = readFileSync(keyFile+'.pub');
+  assert.equal(document.targets.length,2);
+  for (const target of targets) {
+    const abi = baseAbi(target), calls = [];
+    const config = {baseVersion:'1.0.0',userData:scratch(t),baseAbi:abi,publicKey:pub,
+      fetchFn:async address => {
+        if (address === DEFAULT_UPDATE_SOURCE) return Response.json(document);
+        calls.push(address);
+        return new Response(bodies.get(address));
+      }};
+    await stage(createHotUpdater(config),'1.0.1');
+    assert.equal(calls.length,1);
+    assert.ok(calls[0].endsWith('/crewlink-1.0.1-'+target+'.gz'));
+    assert.equal(JSON.parse(createHotUpdater(config).beginBoot().get('payload.json')).baseAbi,abi);
+    const wrong = createHotUpdater({...config,userData:scratch(t),baseAbi:abi+'-incompatible'});
+    assert.equal((await wrong.check()).status,'requires_full_install');
+  }
 });
 
 test('U-211 · 正常切换不打断工作，新版未确认回到上个已确认版，手动回退不自动重启', async t => {

@@ -2092,3 +2092,39 @@ npm run build:hot-update -- --key-file "$KEY_DIR/release.pem" --version 0.4.1 --
   node --test --test-concurrency=1 tests/{u211-hot-update,u211-update-ipc,settings-render,settings-wave2,mcp-settings,wave3-settings,wave3-commands,u139-steward-tools,u136-protocols,m0-security-shell,design-system}.test.mjs
 )
 ```
+
+## <a id="u212"></a>U-212 · 伙伴联结核验超时、无中继票据和重启恢复（2026-12-24）
+
+- 核验超时后清理继续等待原生任务，前端和后续请求一起阻塞。验收要求未决拨号、监听、关闭与停止订阅均有界，原错误可经 IPC 返回，后续请求可执行。
+- 联结码可能只有直连地址，发起人重启后未主动监听。验收覆盖已有中继、两种回调、订阅竞态、直连降级提示、有效项目邀请和已加入端恢复，以及无联结时不启动。
+- v1.0.1 需匹配 v1.0.0 双端底座。验收覆盖原生字节码平台约束、签名、合并清单和按 ABI 选包。真机和公网实测另记。
+
+### U-212 实现与复测
+
+1. Iroh 1.2.0 的 `Connecting` 没有取消或 drop 入口。拨号超时后原生 Promise 仍在任务集合中，旧版清理无限等待，导致核验结果无法返回。现对绑定和拨号分别限时 15 秒，迟到的端点或连接立即关闭。关闭端点、监听与所有任务共享 2 秒上限，路由暂停与同步排空共享 2.5 秒上限。IPC 保留超时码，原生拨号错误归为 `partner/unavailable`。
+2. [类型和实现](https://github.com/n0-computer/iroh-ffi/blob/v1.2.0/iroh-js/src/endpoint.rs#L488-L492)分别声明单参数和使用线程安全回调，[原生监听](https://github.com/n0-computer/iroh-ffi/blob/v1.2.0/iroh-js/src/watch.rs#L49-L62)传入 `Ok(urls)`。旧版订阅前已读地址，也能识别两种形式，但丢弃了回调中的 URL。现在保留 URL，在订阅前后检查并轮询快照，最长等 10 秒。停止订阅在后台限时 500 毫秒。仍无中继且有直连地址时保留直连，记录 `partner/relay-unavailable`，不记录地址或票据。旧码不会自动补齐中继，跨网请重新生成。未在反馈机器上确认当时是否能连上中继。
+3. 重启按当前身份的有效对外项目邀请或未撤销的远端联结恢复网络。覆盖仅有本机预览、撤销及退出后不启动，重新打开资料后可预览并同步。
+4. 本次在 macOS arm64、Node 24.16.0 的临时资料下，`tests/u210-{ipc,direct}.test.mjs` 16/16，`tests/u211-{hot-update,update-ipc}.test.mjs` 17/17。使用原生 Iroh 编解码、模拟网络和时间复现未决任务、迟到连接、两种回调、快照竞态与重启。CSS、导入、渲染通过。全量 1,269 项中 1,204 通过、65 失败，无跳过或取消。回环 EPERM 35、Iroh 绑定 16、伙伴 IPC 2、业务网络 2、文档 RSS 3、命令与系统沙箱 7。用 `node --import ./tests/helpers/partner-memory.mjs --test --test-concurrency=1 tests/partner-direct.test.mjs tests/m1-electron-ipc.test.mjs` 另测 44/44，未计入全量。原生中继探针在沙箱内因套接字绑定被拒而失败。宿主机在仓库根目录分别运行以下命令，第二条会连接公开中继，去掉票据内直连地址后核验临时项目邀请，后续仍可能升级为直连。
+
+```sh
+CREWLINK_DATA_DIR="$(mktemp -d)" node --test --test-concurrency=1 tests/partner-direct.test.mjs tests/m1-electron-ipc.test.mjs
+CREWLINK_DATA_DIR="$(mktemp -d)" node --test --test-timeout=75000 scripts/verify-partner-relay.mjs
+```
+
+### v1.0.1 双端准备
+
+已核对[公开 v1.0.0 源码](https://github.com/YippeeXuXu/CrewLink/tree/v1.0.0)的构建工作流、依赖锁、预加载及 Worker。两端使用 `v1-<target>-electron-45.6.1-7e40e0e30d2d249c861ffd7a`。构建宿主 Node 24。Mac Electron 实测 Node 24.23.0、modules 150。底座按完整 ABI 选包，不能用 Mac 字节码替代 Windows。原生准备时写入编译端 ABI 和版本，签名前复核可信摘要与这些字段。`--base-abi` 可用于断言底座，不能强制覆盖不匹配的 ABI。
+
+- Mac 已用 `--prepare --target darwin-arm64` 编译 3,833,398 字节未签名业务包。在临时目录用本地 v1.0.0 源码重建加固 ASAR，临时签名该包，真实 Electron 字节码配合窗口替身完成检查、下载、1.0.1 启动确认、模拟崩溃和 1.0.0 回退。未核验已安装正式底座或正式签名。
+- Windows 同一源码版本可手动运行 [Prepare Windows hot update](../.github/workflows/prepare-windows-hot-update.yml)，或在 Windows x64 上运行 `npm ci` 后执行 `npm run build:hot-update -- --prepare --target win32-x64`。从可信运行摘要核对提交与包摘要。工作流无发布权限，不需要正式私钥。仅在本地核对了工作流语法和模拟 Windows 包的选取、下载、启动复验，未在 Windows 上执行工作流。
+- 将 Windows 压缩包复制到签名机。以下命令在 Mac 上合并签名，`KEY_FILE` 指向与 v1.0.0 底座公钥配套的仓库外私钥，`WIN_PACKAGE` 为 Windows 包路径，`WIN_SHA256` 取自经核对的构建日志。若重做 Mac 包也须改用新构建的可信摘要。发布需保留两份包、各自校验文件和最终的单份合并清单。未执行正式签名、上传、推送、发布或安装。
+
+```sh
+set -e
+npm run build:hot-update -- --target darwin-arm64 --min-base-version 1.0.0 --key-file "$KEY_FILE" \
+  --native-package dist/hot-update-prepared/1.0.1/crewlink-1.0.1-darwin-arm64.gz \
+  --native-sha256 c78d58add5c99ee579aef23272c531d25db41fe24243c384526f86d1cd90f562
+npm run build:hot-update -- --target win32-x64 --min-base-version 1.0.0 --key-file "$KEY_FILE" \
+  --native-package "$WIN_PACKAGE" --native-sha256 "$WIN_SHA256" \
+  --other-target dist/hot-update/update-manifest.json
+```

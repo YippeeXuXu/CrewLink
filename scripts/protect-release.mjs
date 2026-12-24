@@ -47,12 +47,12 @@ function updateKey() {
   if (key.asymmetricKeyType !== 'ed25519') throw Error('Expected an Ed25519 public key');
   return key.export({format:'pem',type:'spki'});
 }
-export function baseAbi() {
+export function baseAbi(target = process.platform+'-'+process.arch) {
   const lock = JSON.parse(read('package-lock.json')).packages;
   const prod = Object.entries(lock).filter(([id,item]) => id && !item.dev).map(([id,item]) => [id,item.version,item.integrity]);
   const hash = createHash('sha256').update(JSON.stringify(prod));
   for (const file of ['electron/preload.mjs',...Object.values(entries).slice(1)]) hash.update(read(file).replaceAll('\r\n','\n'));
-  return ['v1',process.platform,process.arch,'electron',pkg.devDependencies.electron,hash.digest('hex').slice(0,24)].join('-');
+  return ['v1',target,'electron',pkg.devDependencies.electron,hash.digest('hex').slice(0,24)].join('-');
 }
 
 function sealed(name, key, data) {
@@ -136,11 +136,12 @@ async function bundle(entry, preview, hot=false) {
     output.outputFiles[0].text+'\n})';
 }
 
-export async function hotBusinessFiles(renderer) {
+export async function hotBusinessFiles(renderer, version = pkg.version) {
   const key = randomBytes(32);
   const source = await bundle(entries.main,false,true);
   const files = new Map([
-    ['payload.json',Buffer.from(JSON.stringify({length:source.length,key:key.toString('base64')}))],
+    // Carry the compiler host's ABI through offline signing. The v1 loader uses only length and key.
+    ['payload.json',Buffer.from(JSON.stringify({length:source.length,key:key.toString('base64'),baseAbi:baseAbi(),version}))],
     ['main.jsc',sealed('main.jsc',key,compile(source))],
     ['skills/assets.json.enc',sealed('skills/assets.json.enc',key,Buffer.from(JSON.stringify(assets)))],
   ]);

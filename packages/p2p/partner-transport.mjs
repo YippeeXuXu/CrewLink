@@ -98,7 +98,14 @@ export async function openTransport({ identity, privateKey, loopback, relay, acc
   if (loopback) { builder.bindAddr('127.0.0.1:0'); builder.bindAddr('[::1]:0'); }
   builder.alpns([alpn]);
   builder.secretKey([...Buffer.from(privateKey.export({ format:'jwk' }).d, 'base64url')]);
-  const endpoint = await builder.bind();
+  const binding = Promise.resolve(builder.bind());
+  let endpoint;
+  try { endpoint = await deadline(binding); }
+  catch (error) {
+    // bind() has no cancellation API either. A late endpoint must never start listening.
+    void binding.then(late => late.close()).catch(() => {});
+    throw error;
+  }
   const live = new Set(), tasks = new Set();
   const stop = new AbortController();
   let stopped = false, closing;
@@ -156,19 +163,41 @@ export async function openTransport({ identity, privateKey, loopback, relay, acc
   void listening.catch(() => close()).catch(() => {});
   async function ticket() {
     if (stopped) denied();
-    if (!loopback && !endpoint.addr().relayUrl()) {
-      // online() is a non-cancellable native wait. Stop the subscription even
-      // when only LAN addresses are available or shutdown interrupts issuance.
+    let address = endpoint.addr();
+    if (!loopback && !address.relayUrl()) {
+      // The declared callback takes urls. Also accept the error-first NAPI form.
+      // The event and addr() snapshots can become current in either order.
       const ready = Promise.withResolvers();
-      const watcher = endpoint.watchHomeRelay((first, urls = first) => {
-        if (Array.isArray(urls) && urls.length) ready.resolve();
-      });
-      try { await deadline(ready.promise, 6000, stop.signal); }
+      let watcher, poll, relayUrl;
+      const refresh = () => {
+        try {
+          const url = endpoint.addr().relayUrl();
+          if (url) ready.resolve(url);
+        } catch (error) { ready.reject(error); }
+      };
+      try {
+        watcher = endpoint.watchHomeRelay((first, second) => {
+          const urls = first == null ? second : first;
+          const url = Array.isArray(urls) && urls.find(value => typeof value === 'string' && value.trim());
+          if (url) ready.resolve(url);
+        });
+        refresh();
+        poll = setInterval(refresh, 100);
+        relayUrl = await deadline(ready.promise, 10000, stop.signal);
+      }
       catch (error) { if (error.code !== 'partner/timeout') throw error; }
-      finally { await watcher.stop(); }
+      finally {
+        clearInterval(poll);
+        if (watcher) trackTask(deadline(Promise.resolve().then(() => watcher.stop()), 500).catch(() => {}));
+      }
+      if (stopped) denied();
+      address = endpoint.addr();
+      if (!address.relayUrl() && relayUrl)
+        address = new iroh.EndpointAddr(endpoint.id(), relayUrl, address.directAddresses());
+      if (!address.relayUrl() && address.directAddresses().length)
+        console.warn('partner/relay-unavailable: issuing a direct-only ticket');
     }
     if (stopped) denied();
-    let address = endpoint.addr();
     if (loopback) {
       const addresses = endpoint.boundSockets().filter(a => a.startsWith('127.0.0.1:'));
       if (!addresses.length) denied();
@@ -213,11 +242,15 @@ export async function openTransport({ identity, privateKey, loopback, relay, acc
     stopped = true;
     stop.abort();
     for (const connection of live) disconnect(connection);
-    closing = endpoint.close().finally(async () => {
-      await listening.catch(() => {});
-      await Promise.allSettled(tasks);
-    });
+    // Connecting has no cancel/drop in iroh 1.2.0. Bound the entire drain with
+    // one budget, including close() itself. Late connections are discarded above.
+    closing = deadline(Promise.allSettled([
+      Promise.resolve().then(() => endpoint.close()), listening, ...tasks,
+    ]), 2000).then(() => {}, () => {});
     return closing;
   }
-  return { ticket:() => trackTask(ticket()), connect:input => trackTask(connect(input)), close };
+  return { ticket:() => trackTask(ticket()), connect:input => trackTask(connect(input).catch(error => {
+    if (error instanceof CrewLinkError) throw error;
+    denied();
+  })), close };
 }

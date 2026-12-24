@@ -1,0 +1,60 @@
+name: Prepare Windows hot update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    if: ${{ github.event.repository.private == true && github.event.repository.fork == false }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Check native Electron and exercise the updater with disposable test keys
+        run: |
+          export CREWLINK_DATA_DIR="$(mktemp -d)"
+          node -e 'const { execFileSync } = require("node:child_process");
+            execFileSync(require("electron"), ["-p", "JSON.stringify([process.platform,process.arch,process.versions])"],
+              { stdio:"inherit", env:{...process.env,ELECTRON_RUN_AS_NODE:"1"} });'
+          node --test --test-concurrency=1 tests/u211-hot-update.test.mjs tests/u211-update-ipc.test.mjs
+      - name: Compile unsigned business package and record its digest
+        run: |
+          export CREWLINK_DATA_DIR="$(mktemp -d)"
+          version="$(node -p "require('./package.json').version")"
+          file="crewlink-$version-win32-x64.gz"
+          dir="dist/hot-update-prepared/$version"
+          npm run build:hot-update -- --prepare --target win32-x64 --out-dir "$dir"
+          cd "$dir"
+          sha256sum --check "$file.sha256"
+          {
+            echo "Commit $GITHUB_SHA"
+            printf '\nPackage: `%s`  \nChecksum file: `%s.sha256`  \nSHA-256: `%s`\n' "$file" "$file" "$(cut -d ' ' -f1 "$file.sha256")"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "PACKAGE_PATH=$dir/$file" >> "$GITHUB_ENV"
+      - name: Stage Windows hot update in a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=win-hot-update-staging
+          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft)"; then
+            if [[ "$draft" != true ]]; then
+              echo "::error::Refusing to replace a published release for $tag"
+              exit 1
+            fi
+            gh release delete "$tag" --yes
+          fi
+          gh release create "$tag" "$PACKAGE_PATH" "$PACKAGE_PATH.sha256" \
+            --draft --latest=false --target "$GITHUB_SHA" --title "$tag" --notes "Commit $GITHUB_SHA"

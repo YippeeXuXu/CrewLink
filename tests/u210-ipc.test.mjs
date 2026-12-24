@@ -1,4 +1,5 @@
 import iroh from './helpers/partner-memory.mjs';
+import native from '@number0/iroh';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -101,11 +102,13 @@ test('U-210 · 中继一直不可用时，普通码超时回退和关闭都要�
   const {projectId} = createGroup(host);
   const create = () => host.call('link:createInvite',{kind:'project_group',projectId});
   t.mock.timers.enable({apis:['setTimeout']});
+  const warn = t.mock.method(console,'warn',() => {});
   const issued = create();
   await until(() => relayWaits === 1);
-  t.mock.timers.tick(6000);
+  t.mock.timers.tick(10000);
   assert.ok(host.store.invitePayload((await issued).inviteCode,owner).ticket);
   assert.equal(relayWaits,0);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments),[['partner/relay-unavailable: issuing a direct-only ticket']]);
   const pending = assert.rejects(create());
   await until(() => relayWaits === 1);
   host.service.close(); // Existing callers immediately await the runtime on restart.
@@ -420,4 +423,135 @@ test('U-210 · 公开正文保留学习链接，过滤内嵌推理、工具、�
   ].join('\n')});
   assert.match(safe.text,/https:\/\/example.org\/course\/1/);
   assert.doesNotMatch(safe.text,/Hidden|plan.txt|Private Folder|Users/);
+});
+
+function patchEndpoint(t, patch) {
+  const build = iroh.Endpoint.builder;
+  t.mock.method(iroh.Endpoint,'builder',() => {
+    const builder = build(), bind = builder.bind.bind(builder);
+    builder.bind = () => {
+      const endpoint = bind();
+      patch(endpoint);
+      return endpoint;
+    };
+    return builder;
+  });
+}
+
+test('U-212 · 原生拨号、acceptNext 和关闭悬挂，核验仍返回原始超时且后续 IPC 能继续', {timeout:5000}, async t => {
+  const host = await desktop(t,'发起人'), guest = await desktop(t,'加入方');
+  const {projectId} = createGroup(host);
+  const {inviteCode} = await host.call('link:createInvite',{kind:'project_group',projectId});
+  const late = Promise.withResolvers();
+  let dials = 0, closing = 0, discarded = 0;
+  patchEndpoint(t, endpoint => {
+    const close = endpoint.close;
+    endpoint.connect = async () => {
+      if (++dials === 1) return late.promise;
+      throw Error('native error with private details');
+    };
+    endpoint.acceptNext = () => new Promise(() => {});
+    endpoint.close = async () => {
+      closing++;
+      await close();
+      if (closing === 1) await new Promise(() => {});
+      throw Error('native close error');
+    };
+  });
+  t.mock.timers.enable({apis:['setTimeout']});
+  const preview = () => guest.call('link:previewInvite',{inviteCode});
+  const timeout = assert.rejects(preview(),{code:'partner/timeout'});
+  const next = guest.call('partner:state');
+  await until(() => dials === 1);
+  t.mock.timers.tick(15000);
+  await until(() => closing === 1);
+  t.mock.timers.tick(2000);
+  await timeout;
+  assert.equal((await next).running,false);
+  late.resolve({close() { discarded++; }});
+  await until(() => discarded === 1);
+  const failed = assert.rejects(preview(),{code:'partner/unavailable'});
+  await until(() => closing === 2);
+  t.mock.timers.tick(2000);
+  await failed;
+  assert.equal((await guest.call('partner:state')).running,false);
+});
+
+test('U-212 · 中继快照、回调和订阅竞态使用真实 Iroh 票据编解码，停止订阅失败不阻塞', {timeout:5000}, async t => {
+  const id = native.SecretKey.generate().public(), url = native.RelayMode.defaultMode().relayMap().urls()[0];
+  const sockets = ['127.0.0.1:8123'];
+  const {EndpointAddr,EndpointTicket} = iroh;
+  Object.assign(iroh,{EndpointAddr:native.EndpointAddr,EndpointTicket:native.EndpointTicket});
+  t.after(() => Object.assign(iroh,{EndpointAddr,EndpointTicket}));
+  let mode, snapshot, stops = 0, watches = 0;
+  patchEndpoint(t, endpoint => {
+    endpoint.id = () => id;
+    endpoint.addr = () => new native.EndpointAddr(id,snapshot,sockets);
+    endpoint.watchHomeRelay = callback => {
+      watches++;
+      callback([]);
+      if (mode === 'error-first') callback(null,[url]);
+      if (mode === 'urls') callback([url]);
+      if (mode === 'race') snapshot = url;
+      return {stop() {
+        if (++stops === 1) return new Promise(() => {});
+        throw Error('watcher failed');
+      }};
+    };
+  });
+  const host = await desktop(t,'发起人',false), {projectId} = createGroup(host);
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  for (mode of ['ready','error-first','urls','race','snapshot-only']) {
+    snapshot = mode === 'ready' ? url : null;
+    const issued = host.call('link:createInvite',{kind:'project_group',projectId});
+    if (mode === 'snapshot-only') {
+      await until(() => watches === 4);
+      snapshot = url;
+      t.mock.timers.tick(100);
+    }
+    const {ticket} = host.store.invitePayload((await issued).inviteCode,owner);
+    const address = native.EndpointTicket.fromString(ticket).endpointAddr();
+    assert.equal(address.relayUrl(),url,mode);
+    assert.deepEqual(address.directAddresses(),sockets);
+    assert.ok(address.id().toString() === id.toString());
+    if (mode === 'ready') assert.equal(watches,0);
+  }
+  assert.equal(stops,4);
+  t.mock.timers.tick(500);
+  await host.call('partner:pause');
+});
+
+test('U-212 · 两端重开工作区自动恢复监听和同步，撤销后本机预览不会唤起端点', {timeout:10000}, async t => {
+  const dir = mkdtempSync(join(process.env.CREWLINK_DATA_DIR || tmpdir(),'restart-'));
+  const sides = new Map();
+  t.after(async () => {
+    for (const side of sides.values()) await side.close();
+    rmSync(dir,{recursive:true,force:true});
+  });
+  async function open(label) {
+    await sides.get(label)?.close();
+    const dataDir = join(dir,label), runtime = createCrewLinkRuntime({dataDir});
+    const service = createDesktopService({runtime,dataDir,partnerLoopback:true});
+    const side = {store:runtime.workspaceStore, call:(name,args={}) => service.handlers[name](args),
+      async close() { await service.close(); await runtime.close(); }};
+    sides.set(label,side);
+    return side;
+  }
+  let host = await open('host'), guest = await open('guest');
+  const {id:projectId} = host.store.createProject({name:'跨机'},owner);
+  const input = {kind:'project_group',projectId,accessLevel:'participate'};
+  assert.equal(host.store.createInvite(input,owner).localOnly,true);
+  const {id,inviteCode} = await host.call('link:createInvite',input);
+  host = await open('host');
+  assert.equal((await host.call('partner:state')).running,true);
+  assert.equal((await guest.call('link:previewInvite',{inviteCode})).label,'跨机');
+  const joined = await guest.call('link:joinByCode',{inviteCode});
+  guest = await open('guest');
+  assert.equal((await guest.call('partner:state')).running,true);
+  await until(() => guest.store.listJoinedLinks(owner).find(l => l.id === joined.id)?.connectionStatus === 'connected');
+  await guest.call('link:leaveJoined',{linkId:joined.id});
+  await host.call('link:revokeInvite',{linkId:id});
+  host = await open('host');
+  guest = await open('guest');
+  for (const side of [host,guest]) assert.equal((await side.call('partner:state')).running,false);
 });

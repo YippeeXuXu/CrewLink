@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="Source version v1.0.0"></a>
+  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="Source version v1.0.1"></a>
   <a href="LICENSE"><img src="docs/assets/readme/license.svg" alt="Apache-2.0"></a>
   <a href="#quick-start"><img src="docs/assets/readme/platforms.svg" alt="macOS and Windows"></a>
   <a href="docs/PRD.md"><img src="docs/assets/readme/local.svg" alt="Local-First"></a>
@@ -94,7 +94,7 @@ Start with the built-in **steward**, an AI assistant you can talk to privately. 
 
 ## 4. Features and limits
 
-These capabilities are implemented in the [v1.0.0 source](package.json). Check the release notes for the version and components included in a particular download.
+These capabilities are implemented in the [v1.0.1 source](package.json). Check the release notes for the version and components included in a particular download.
 
 ### Partners and devices
 

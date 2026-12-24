@@ -8,7 +8,7 @@ import { computeRunId } from '../packages/core/contracts/run-ledger.mjs';
 import { openDatabase, requireOwner, CrewLinkError, transaction, principalOf } from '../packages/runtime/shared.mjs';
 import { publicMember, publicText } from '../packages/runtime/partner-public.mjs';
 import { projectBridge, digest, name, normalizeAssignable } from '../packages/p2p/partner-project.mjs';
-import { openTransport, disconnect, selectedPath, request, exchangeBytes } from '../packages/p2p/partner-transport.mjs';
+import { openTransport, deadline, disconnect, selectedPath, request, exchangeBytes } from '../packages/p2p/partner-transport.mjs';
 
 const object = properties => ({ type:'object', properties });
 const string = maxLength => ({ type:'string', minLength:1, maxLength });
@@ -597,18 +597,20 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     try {
       for (const id of ids) status(get('link',id),'offline');
     } finally {
-      // Closing the socket interrupts pending reads. Keep the sync promises
-      // registered until they unwind, before closing either SQLite database.
-      const opened = await network?.catch(() => null);
-      try { await opened?.close(); } finally { await drained; }
+      // Invalidate this generation first. Give close and in-flight syncs a
+      // shared budget even if a native promise never settles.
+      const shutdown = network?.then(opened => opened.close());
+      await deadline(Promise.allSettled([shutdown, drained]), 2500).catch(() => {});
     }
   }
+  function needsListener() {
+    return links().some(l => !l.revoked && l.identity === identity.nodeId) ||
+      store.listOutgoingLinks(actor).some(i => i.kind === 'project_group' && !i.localOnly && i.status === 'active'
+        && store.invitePayload(i.inviteCode,actor).nodeId === identity.nodeId);
+  }
   async function stopIfIdle() {
-    if (!transport || closing) return;
-    if (links().some(l => !l.revoked && l.identity === identity.nodeId)) return;
+    if (!transport || closing || needsListener()) return;
     if (all('invite').some(i => !i.revoked && i.identity === identity.nodeId && i.expiresAt > now() && i.uses < i.maxUses)) return;
-    if (store.listOutgoingLinks(actor).some(i => i.kind === 'project_group' && !i.localOnly && i.status === 'active'
-      && store.invitePayload(i.inviteCode,actor).nodeId === identity.nodeId)) return;
     await pause();
   }
   async function autoStart(operation) {
@@ -616,7 +618,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     try { return await operation(); }
     finally {
       // Previews and failed invitations must not leave an idle listener behind.
-      if (!wasRunning) await stopIfIdle();
+      if (!wasRunning) await stopIfIdle().catch(() => console.warn('partner/cleanup-failed'));
     }
   }
   async function reconcileRevocations() {
@@ -735,7 +737,10 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       }) };
   }
   async function preview({ ticket, nodeId, inviteId, token }) {
-    const network = await start();
+    const network = await start().catch(error => {
+      if (error instanceof CrewLinkError) throw error;
+      fail();
+    });
     const {connection, welcome} = await network.connect({ticket,nodeId,inviteId,details:{token,preview:true}});
     try {
       if (!EXTERNAL_ACCESS_LEVELS.includes(welcome.access)) fail();
@@ -905,6 +910,11 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   handlers['partner:sync'] = ({ id }) => sync(id);
   const unsubscribe = store.onLinkRevoked(() => serial(reconcileRevocations));
   const unregister = runtime.onClose(close);
+  // Restore only this identity's remote relationships. Local previews and
+  // unused, manually enabled cross-device codes must not opt a desktop in.
+  if (needsListener()) void serial(start).catch(() => {
+    if (!closing) console.warn('partner/listener-unavailable');
+  });
   function close() {
     if (!closing) {
       unsubscribe();
