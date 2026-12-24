@@ -195,6 +195,8 @@ The [roadmap](docs/ROADMAP.md) covers what works today and what still needs test
 - **Long term** — Explore portable organizational knowledge, a self-hosted gateway for team model access, and permission-based collaboration on phones and wearables.
 
 > **A personal note.** I maintain CrewLink on my own. My time is limited, so I’ll take my cues from what you run into and report in [GitHub Issues](https://github.com/YippeeXuXu/CrewLink/issues). **Data loss, unauthorized access, duplicate actions and problems that block everyday work** come first. I can’t promise an immediate reply or an SLA.
+>
+> If issues pile up faster than I can keep up, I’ll spring for the $200 Gemini Ultra plan and let it automatically triage and fix issues in the background.
 
 Use CrewLink personally or commercially, fork it and make it your own. **PRs written with your AI coding agent are welcome, too.** Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) first.
 

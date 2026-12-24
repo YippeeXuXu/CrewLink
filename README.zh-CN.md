@@ -195,6 +195,8 @@ trial="$(mktemp -d)" && CREWLINK_DATA_DIR="$trial" npm start -- --user-data-dir=
 - **长期**　可迁移的组织知识、自建团队模型网关探索，以及手机端与可穿戴设备的授权协同。
 
 > **说句实在话**，CrewLink 是我一个人独立维护的开源项目。精力有限，我会跟着 [GitHub Issues](https://github.com/YippeeXuXu/CrewLink/issues) 里大家的真实使用反馈慢慢迭代，优先处理**数据丢失、越权、重复执行和影响日常交付**的问题。我没法承诺即时响应或 SLA。
+>
+> 如果后续 Issue 太多改不过来，我会开个 Gemini Ultra $200 套餐，挂在后台自动帮大家修 Issue。
 
 欢迎你**自用、商用、Fork 二开**，也非常欢迎你**带着自己的 AI Coding Agent 来提 PR**。提交前请先读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [AGENTS.md](AGENTS.md)。
 
