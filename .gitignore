@@ -1,0 +1,18 @@
+node_modules/
+dist/
+release/
+.DS_Store
+*.tgz
+.playwright-cli/
+.env*
+*.log
+
+.cache/
+
+# Local working notes, filesystem metadata and test captures
+._*
+/output/
+/docs/WEBSITE-AGENT-GUIDE.md
+/docs/M2-DEVELOPMENT-PLAN.md
+/docs/CrewLink-产品全景与未来规划.docx
+/2026-12-14

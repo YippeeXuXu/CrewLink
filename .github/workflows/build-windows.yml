@@ -1,0 +1,261 @@
+name: Build Windows Installer
+
+on:
+  schedule:
+    # 每两天北京时间 02:00（UTC 18:00）检查，仅私有非 Fork 仓库定时打包
+    - cron: '0 18 */2 * *'
+  workflow_dispatch:
+    inputs:
+      transfer_tag:
+        description: 'Optional draft release tag for transferring Windows packages instead of artifacts'
+        required: false
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  check-schedule:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+    steps:
+      - name: Check whether scheduled Windows build is needed
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          private=$(gh api "repos/${{ github.repository }}" --jq '.private')
+          fork=$(gh api "repos/${{ github.repository }}" --jq '.fork')
+          if [[ "$private" != true || "$fork" != false ]]; then
+            echo "Scheduled releases require a private, non-fork repository."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          repo="repos/$GITHUB_REPOSITORY"
+          if last_sha=$(gh api "$repo/git/ref/tags/win-scheduled" --jq '.object.sha') &&
+             [[ "$last_sha" == "$GITHUB_SHA" ]] &&
+             complete=$(gh api "$repo/releases/tags/win-scheduled" --jq '
+               [.assets[] | select(.state == "uploaded" and .size > 0) | .name] as $files |
+               .draft == false and any($files[]; endswith(".exe")) and any($files[]; endswith(".zip"))') &&
+             [[ "$complete" == true ]]; then
+            echo "Windows packages for $GITHUB_SHA are already published."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New commit or incomplete scheduled release. Building Windows packages."
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-windows:
+    needs: check-schedule
+    if: needs.check-schedule.outputs.should_build == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify imports and tokens
+        run: |
+          npm run check:css-tokens
+          npm run check:imports
+
+      - name: Verify Windows capture and OCR adapters
+        shell: powershell
+        run: |
+          $env:CREWLINK_DATA_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          [void][scriptblock]::Create((Get-Content -Raw packages/runtime/windows-ocr.ps1))
+          node --test tests/windows-media.test.mjs
+
+      - name: Select Windows app identity and validate release tag
+        id: identity
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== 'v' + pkg.version) {
+            throw new Error('Release tag and package version differ');
+          }
+          const preview = pkg.version.includes('-');
+          appendFileSync(process.env.GITHUB_OUTPUT, 'preview=' + preview + '\n');
+          if (preview) {
+            // Only change the runner's packaging input. Keep installs and profiles separate.
+            pkg.name = 'crewlink-preview';
+            pkg.main = 'electron/preview-main.mjs';
+            pkg.productName = pkg.build.productName = pkg.build.nsis.shortcutName = 'CrewLink Preview';
+            pkg.build.appId = 'com.crewlink.preview';
+            pkg.build.win.artifactName = 'CrewLink-Preview-${version}-win-${arch}.${ext}';
+            pkg.build.nsis.artifactName = 'CrewLink-Preview-${version}-win-${arch}-Setup.${ext}';
+            writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          }
+          JS
+
+      - name: Compile and seal Windows x64 bytecode, flip fuses, package and scan ASAR
+        env:
+          CREWLINK_UPDATE_PUBLIC_KEY: ${{ vars.CREWLINK_UPDATE_PUBLIC_KEY }}
+        run: npm run package:win
+
+      - name: Verify packaged workers and fuses
+        shell: pwsh
+        run: |
+          $exe = Get-Item 'release/win-unpacked/CrewLink*.exe'
+          node scripts/release-fuses.mjs $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected fuse state' }
+          $env:CREWLINK_DATA_DIR = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $check = Start-Process -FilePath $exe.FullName -ArgumentList 'scripts/verify-workers.mjs','release/win-unpacked/resources' -Wait -PassThru -NoNewWindow
+          if ($check.ExitCode -ne 0) { throw "Worker verification failed ($($check.ExitCode))" }
+
+      - name: Install and launch the preview in a disposable Windows profile
+        if: steps.identity.outputs.preview == 'true'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-Item 'release/*-Setup.exe'
+          $dest = Join-Path $env:LOCALAPPDATA 'Programs\CrewLinkPreviewTest'
+          $env:CREWLINK_DATA_DIR = Join-Path $env:RUNNER_TEMP 'CrewLinkPreviewProfile'
+          if (Test-Path $dest) { throw 'Expected a fresh installation directory' }
+          Write-Host "Installing $($setup.Name) ($($setup.Length) bytes) into $dest"
+          $installer = Start-Process -FilePath $setup.FullName -ArgumentList '/S','/currentuser',"/D=$dest" -PassThru -Wait
+          $installed = Test-Path (Join-Path $dest 'CrewLink Preview.exe')
+          Write-Host "NSIS exit code [$($installer.ExitCode)], installed executable present [$installed]"
+          if ($installer.ExitCode -ne 0 -or -not $installed) { throw 'Silent installation failed' }
+          $pkg = node --input-type=module -e "import {extractFile} from '@electron/asar'; console.log(extractFile(process.argv[1],'package.json').toString())" (Join-Path $dest 'resources/app.asar') | ConvertFrom-Json
+          if ($pkg.main -ne 'main.cjs' -or $pkg.name -ne 'crewlink-preview') { throw 'Unexpected installed identity' }
+          $app = Start-Process -FilePath (Join-Path $dest 'CrewLink Preview.exe') -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "Preview exited during startup with code $($app.ExitCode)" }
+              $ready = (Test-Path "$env:CREWLINK_DATA_DIR/workspace.sqlite") -and (Test-Path "$env:CREWLINK_DATA_DIR/runs.sqlite") -and $app.MainWindowHandle -ne 0
+            } until ($ready -or (Get-Date) -gt $deadline)
+            if (-not $ready) { throw 'Missing application window or databases' }
+            if (Test-Path "$env:CREWLINK_DATA_DIR/work.sqlite") { throw 'Retired work overview database was recreated' }
+            Write-Host "Verified installed CrewLink Preview $($pkg.version) on Windows x64"
+          } finally {
+            if (-not $app.HasExited) {
+              [void]$app.CloseMainWindow()
+              if (-not $app.WaitForExit(15000)) { Stop-Process -Id $app.Id; throw 'Preview did not close normally' }
+            }
+          }
+
+      - name: Upload Windows artifacts
+        if: (github.event_name != 'workflow_dispatch' || inputs.transfer_tag == '') && github.event_name != 'schedule'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrewLink-Windows-x64
+          path: |
+            release/*.exe
+            release/*.zip
+          if-no-files-found: error
+
+      - name: Check for conflicting releases
+        if: github.event_name == 'workflow_dispatch' && inputs.transfer_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRANSFER_TAG: ${{ inputs.transfer_tag }}
+        run: |
+          $tag = $env:TRANSFER_TAG
+          if ($tag -like 'refs/tags/*' -or $tag -match '\s') { throw 'Enter a bare tag name' }
+          $releases = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases" --jq '.[] | {tag_name, draft, prerelease, name}'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check existing releases' }
+          foreach ($release in ($releases | ConvertFrom-Json)) {
+            if ($release.tag_name -ceq $tag -and !($release.draft -and $release.prerelease -and $release.name -ceq "Windows transfer $tag")) {
+              throw 'Transfer tag already belongs to another release'
+            }
+          }
+
+      - name: Transfer Windows packages via draft prerelease
+        if: github.event_name == 'workflow_dispatch' && inputs.transfer_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.transfer_tag }}
+          name: Windows transfer ${{ inputs.transfer_tag }}
+          target_commitish: ${{ github.sha }}
+          draft: true
+          prerelease: true
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: |
+            release/*.exe
+            release/*.zip
+
+      - name: Publish and verify scheduled Windows packages before advancing the tag
+        if: github.event_name == 'schedule'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=win-scheduled
+          releases="repos/$GITHUB_REPOSITORY/releases"
+          shopt -s failglob
+          files=(release/*.exe release/*.zip)
+          for file in "${files[@]}"; do
+            [[ -f "$file" && -s "$file" ]] || { echo "Missing or empty package: $file"; exit 1; }
+          done
+
+          # 先列完所有页，再按 ID 删除同名草稿，避免按标签误选。保留已有 Git 标签。
+          matches=$(gh api --paginate "$releases?per_page=100" --jq '
+            .[] | select(.tag_name == "win-scheduled") | [.id, .draft] | @tsv')
+          published=false
+          while read -r id draft; do
+            [[ -n "$id" ]] || continue
+            if [[ "$draft" == true ]]; then
+              gh api --method DELETE "$releases/$id"
+            else
+              published=true
+            fi
+          done <<< "$matches"
+          if [[ "$published" == true ]]; then
+            gh release delete "$tag" --yes
+          fi
+
+          # gh 先上传附件再发布。首次发布由 --target 创建标签，已有标签需在核验后单独移动。
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'Windows 定时构建（最新 main）' --notes-file - <<EOF
+          每两天北京时间 02:00 检查，提交未变且安装包和 ZIP 齐全时跳过。
+          - Commit: $GITHUB_SHA
+          - Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          EOF
+
+          uploaded=$(gh api "$releases/tags/$tag" --jq '
+            select(.draft == false and .prerelease == true) |
+            .assets[] | select(.state == "uploaded" and .size > 0) | [.name, .size] | @tsv')
+          for file in "${files[@]}"; do
+            expected=$(printf '%s\t%d' "${file##*/}" "$(wc -c < "$file")")
+            grep -Fxq -- "$expected" <<< "$uploaded" || { echo "Unverified package: $file"; exit 1; }
+          done
+          git push --force origin "$GITHUB_SHA:refs/tags/$tag"
+
+      - name: Attach to GitHub Release on tag push
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ steps.identity.outputs.preview == 'true' }}
+          files: |
+            release/*.exe
+            release/*.zip

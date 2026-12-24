@@ -1,0 +1,27 @@
+name: 报告问题
+description: 说明在哪一步出现了偏差，帮助维护者复现。
+body:
+  - type: markdown
+    attributes:
+      value: 请用虚构样例。不要粘贴密钥、完整日志、个人路径、站点地址或客户资料。
+  - type: input
+    id: environment
+    attributes:
+      label: 系统和版本
+      placeholder: macOS 版本、芯片、CrewLink 版本或源码提交，源码运行时请附 Node 版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎样复现
+      description: 从哪个入口开始，做了哪些操作？如涉及文件，请注明格式。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果
+      description: 哪一步开始和预期不同？可附脱敏后的错误或截图。
+    validations:
+      required: true

@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!package.json
+!*.mjs
+!web/
+!web/*

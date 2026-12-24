@@ -1,0 +1,66 @@
+:root {
+  color-scheme:light dark;
+  --bg:#F9F9FA; --paper:#FFFFFF; --ink:#222326; --muted:#666971; --line:#E9E9EB;
+  --outline:#DEDFE2; --hint:#F2F2F3; --selected:#EAEAEC; --blue:#3451BE; --warn:#B3261E;
+  font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--paper); color:var(--ink); accent-color:#4361EE;
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    --bg:#19191B; --paper:#1E1E20; --ink:#F0F0F1; --muted:#AFB0B6; --line:#353538;
+    --outline:#444449; --hint:#2C2C2F; --selected:#323235; --blue:#9BAEFF; --warn:#FF878B;
+  }
+}
+* { box-sizing:border-box; }
+[hidden] {display:none!important}
+body { margin:0 auto; max-width:640px; padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)); overflow-wrap:anywhere; }
+header,.title,.actions,#preview { display:flex; align-items:center; gap:8px; }
+header { height:72px; border-bottom:1px solid var(--line); }
+header img { border-radius:8px; }
+header span,.muted,time,p { font-size:14px; color:var(--muted); }
+button,input,textarea { font:inherit; color:inherit; border:1px solid var(--outline); border-radius:8px; background:var(--paper); min-height:44px; padding:8px 12px; }
+button { cursor:pointer; font-size:14px; font-weight:600; }
+button:disabled { opacity:.5; cursor:default; }
+button:focus-visible,input:focus,textarea:focus,summary:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button.link { background:transparent; color:var(--blue); padding:8px; border-color:transparent; }
+button.main { background:var(--ink); color:var(--paper); border-color:transparent; }
+#leave,#refresh,#send { margin-left:auto; flex:none; }
+input:not([type=checkbox],[type=radio]),textarea { width:100%; display:block; margin:8px 0 12px; resize:vertical; }
+h1 { margin:20px 0; font-size:20px; }
+h2 { margin:24px 0 8px; font-size:16px; }
+p { margin:8px 0; }
+#pair,#verify { padding-top:32px; }
+#address { color:var(--blue); font-size:14px; margin-bottom:24px; }
+form,article { padding:16px 0; margin:0; }
+#tasks>*+* { border-top:1px solid var(--line); }
+form>label:first-child,article strong { font-weight:600; }
+#join button { width:100%; }
+#code { font-variant-numeric:tabular-nums; font-size:20px; letter-spacing:3px; }
+#code::placeholder { font-size:16px; letter-spacing:0; }
+summary { cursor:pointer; color:var(--muted); font-size:14px; padding:12px 0; }
+output { display:block; text-align:center; font-size:20px; font-weight:700; letter-spacing:4px; color:var(--blue); background:var(--hint); margin-top:24px; border-radius:12px; padding:20px; }
+nav { display:flex; gap:8px; margin-bottom:16px; }
+nav button { flex:1; border:0; background:transparent; color:var(--muted); padding-inline:4px; }
+nav [aria-pressed=true] { color:var(--ink); background:var(--selected); }
+#preview { margin:8px 0 16px; }
+#photo { width:80px; height:80px; object-fit:cover; border-radius:8px; }
+article p,.copy { white-space:pre-wrap; }
+.copy { font-size:16px; color:var(--ink); }
+#messages article { margin:0; padding:16px 0; border:0; border-bottom:1px solid var(--line); border-radius:0; background:none; }
+#messages strong { font-size:14px; }
+time { display:block; margin-top:4px; font-size:13px; }
+.option { display:flex; align-items:center; gap:8px; min-height:48px; padding:8px; border-radius:8px; position:relative; }
+.option input { position:absolute; inset:0; width:100%; height:100%; opacity:0; margin:0; cursor:pointer; }
+.option small { display:block; color:var(--muted); font-size:13px; }
+#notice:not(:empty) { position:sticky; bottom:16px; padding:12px 16px; background:var(--ink); color:var(--paper); border-radius:8px; }
+#notice.error { color:var(--warn); background:var(--paper); border:1px solid currentColor; }
+
+.option:has(:checked) { background:var(--hint); }
+.option:has(:checked)::after { content:"✓"; color:var(--blue); margin-left:auto; }
+.option:has(:focus-visible) { outline:2px solid var(--blue); }
+#messages .mine { text-align:right; }
+#messages .mine .copy { display:inline-block; max-width:90%; text-align:left; background:var(--hint); border-radius:14px; padding:8px 12px; }
+#tasks form strong { display:block; margin-top:16px; }
+#tasks textarea { field-sizing:content; min-height:84px; max-height:38dvh; }
+.actions { flex-wrap:wrap; }
+@media (max-width:380px) { header { flex-wrap:wrap; height:auto; min-height:64px; } }

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="103" height="24" viewBox="0 0 103 24" role="img" aria-labelledby="title">
+  <title id="title">Local-First</title>
+  <rect width="103" height="24" rx="7" fill="#106E68"/>
+  <g fill="none" stroke="#FFFFFF" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.5"><rect x="9" y="10" width="11" height="9" rx="2"/><path d="M11 10V8a3.5 3.5 0 0 1 7 0v2m-3.5 4v1"/></g>
+  <text x="61" y="16.5" text-anchor="middle" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-size="13" font-weight="600">Local-First</text>
+</svg>

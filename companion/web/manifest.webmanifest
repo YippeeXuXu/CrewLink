@@ -1,0 +1,14 @@
+{
+  "name": "CrewLink 手机伴侣",
+  "short_name": "CrewLink",
+  "display": "standalone",
+  "start_url": "/",
+  "scope": "/",
+  "lang": "zh-CN",
+  "theme_color": "#4361EE",
+  "background_color": "#FFFFFF",
+  "icons": [
+    { "src": "/icon.png", "sizes": "1024x1024", "type": "image/png" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

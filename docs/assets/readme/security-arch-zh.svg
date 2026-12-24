@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="security-arch-zh-title security-arch-zh-desc" lang="zh-CN" id="security-arch-zh-root">
+  <title id="security-arch-zh-title">本地优先与安全权限边界</title>
+  <desc id="security-arch-zh-desc">员工、记忆和文件索引保存在本机，外部伙伴只能通过项目直连或自建团队站点访问逐项目获准的内容。</desc>
+  <defs>
+    <pattern id="security-arch-zh-grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#CBD5E1" stroke-width="1.5" opacity=".36"/>
+    </pattern>
+  </defs>
+  <rect width="1920" height="1080" fill="#F8FAFC"/>
+  <rect width="1920" height="1080" fill="url(#security-arch-zh-grid)"/>
+  <g font-family="Arial, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" fill="#0F172A">
+    <text x="960" y="148" font-size="66" font-weight="700" fill="#0F172A" text-anchor="middle">本地优先与安全权限边界</text>
+    <g fill="none" stroke="#2563EB" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M668 440H802m-16-15 16 15-16 15"/>
+      <path d="M1110 440h58q26 0 26 26v296q0 26 26 26h18m-16-15 16 15-16 15"/>
+      <path d="M1194 545h44m-16-15 16 15-16 15"/>
+      <circle cx="1194" cy="545" r="8" fill="#fff"/>
+    </g>
+    <rect x="56" y="240" width="612" height="728" rx="36" fill="#CBD5E1" opacity=".32"/>
+    <rect x="56" y="232" width="612" height="728" rx="36" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.5"/>
+    <path d="M57.5 408V268q0-34.5 34.5-34.5h540q34.5 0 34.5 34.5v140Z" fill="#EFF6FF"/>
+    <path d="M56 408h612" stroke="#CBD5E1" stroke-width="2"/>
+    <rect x="1252" y="240" width="612" height="728" rx="36" fill="#CBD5E1" opacity=".32"/>
+    <rect x="1252" y="232" width="612" height="728" rx="36" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2.5"/>
+    <path d="M1253.5 408V268q0-34.5 34.5-34.5h540q34.5 0 34.5 34.5v140Z" fill="#EFF6FF"/>
+    <path d="M1252 408h612" stroke="#CBD5E1" stroke-width="2"/>
+    <path d="M96 592h532M96 776h532M1292 666h532" fill="none" stroke="#CBD5E1" stroke-width="2" opacity=".76"/>
+    <circle cx="668" cy="440" r="9" fill="white" stroke="#2563EB" stroke-width="5"/>
+    <g transform="translate(131 320) scale(1.55)" stroke="#2563EB" stroke-width="3.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="-21" y="-17" width="42" height="29" rx="4"/><path d="M-9 20H9M0 12v8M-7-3l5 5 9-9"/>
+    </g>
+    <g transform="translate(1327 320) scale(1.55)" stroke="#2563EB" stroke-width="3.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <circle r="21"/><ellipse rx="9" ry="21"/><path d="M-20-6h40M-20 6h40"/>
+    </g>
+    <text x="193" y="336" font-size="46" font-weight="700" fill="#0F172A">本机安全区</text>
+    <text x="1389" y="336" font-size="46" font-weight="700" fill="#0F172A">外部联结区</text>
+    <rect x="94" y="466" width="68" height="68" rx="20" fill="#EFF6FF"/>
+    <g transform="translate(128 500) scale(1)" stroke="#2563EB" stroke-width="3.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cy="-13" rx="18" ry="7"/><path d="M-18-13v26a18 7 0 0 0 36 0v-26M-18 0a18 7 0 0 0 36 0"/>
+    </g>
+    <rect x="94" y="650" width="68" height="68" rx="20" fill="#EFF6FF"/>
+    <g transform="translate(128 684) scale(1)" stroke="#2563EB" stroke-width="3.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M-4-3a12 12 0 1 1 8 8l-5 5h-6v6h-6v4h-7v-7Z"/><circle cx="10" cy="-10" r="2.4" fill="#2563EB" stroke="none"/>
+    </g>
+    <rect x="94" y="834" width="68" height="68" rx="20" fill="#EFF6FF"/>
+    <g transform="translate(128 868) scale(1)" stroke="#2563EB" stroke-width="3.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M3-21h-15q-4 0-4 4v34q0 4 4 4h24q4 0 4-4V-8ZM3-21v13h13M-8 1h15M-8 10H3"/>
+    </g>
+    <rect x="1290" y="511" width="68" height="68" rx="20" fill="#EFF6FF"/>
+    <g transform="translate(1324 545) scale(1)" stroke="#2563EB" stroke-width="3.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M-8-6l-8 8A10 10 0 0 0-2 16l8-8M8 6l8-8A10 10 0 0 0 2-16l-8 8M-8 8 8-8"/>
+    </g>
+    <rect x="1290" y="754" width="68" height="68" rx="20" fill="#EFF6FF"/>
+    <g transform="translate(1324 788) scale(1)" stroke="#2563EB" stroke-width="3.4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="-20" y="-19" width="40" height="15" rx="4"/><rect x="-20" y="4" width="40" height="15" rx="4"/><path d="M-12-11.5h3M-12 11.5h3"/>
+    </g>
+    <text x="186" y="491" font-size="36" font-weight="700" fill="#0F172A">员工 / 记忆 / 文件索引</text>
+    <text x="186" y="540" font-size="32" font-weight="400" fill="#334155">本地存储</text>
+    <text x="186" y="675" font-size="36" font-weight="700" fill="#0F172A">系统安全存储</text>
+    <text x="186" y="724" font-size="32" font-weight="400" fill="#334155">加密凭据</text>
+    <text x="186" y="859" font-size="36" font-weight="700" fill="#0F172A">DocWorkerHost</text>
+    <text x="186" y="908" font-size="32" font-weight="400" fill="#334155">独立进程解析 Office / PDF</text>
+    <text x="1382" y="536" font-size="36" font-weight="700" fill="#0F172A">项目直连</text>
+    <text x="1366" y="585" font-size="32" font-weight="400" fill="#334155">（获准文字）</text>
+    <text x="1382" y="779" font-size="36" font-weight="700" fill="#0F172A">自建团队站点</text>
+    <text x="1366" y="828" font-size="32" font-weight="400" fill="#334155">（获准附件 / 填报）</text>
+    <g transform="translate(960 440)">
+      <circle r="148" fill="#EFF6FF" stroke="#93B5FA" stroke-width="3" stroke-dasharray="9 10"/>
+      <circle r="121" fill="#DBEAFE"/>
+      <path d="M0-102C-23-83-59-72-86-68v60C-86 45-55 81 0 107 55 81 86 45 86-8v-60C59-72 23-83 0-102Z" fill="#2563EB"/>
+      <path d="M-24-8v-16a24 24 0 1 1 48 0v16" fill="none" stroke="#FFFFFF" stroke-width="10"/>
+      <rect x="-39" y="-13" width="78" height="60" rx="12" fill="#FFFFFF"/>
+      <circle cy="12" r="9" fill="#2563EB"/>
+      <path d="M0 12v17" stroke="#2563EB" stroke-width="8" stroke-linecap="round"/>
+    </g>
+    <text x="960" y="689" font-size="48" font-weight="700" fill="#2563EB" text-anchor="middle">逐项目授权闸门</text>
+    <text x="960" y="790" font-size="34" font-weight="600" fill="#334155" text-anchor="middle">项目上限只能收紧</text>
+    <path d="M863 831h70m54 0h70" stroke="#CBD5E1" stroke-width="3"/>
+    <text x="960" y="846" font-size="46" font-weight="700" fill="#2563EB" text-anchor="middle">·</text>
+    <text x="960" y="897" font-size="34" font-weight="600" fill="#334155" text-anchor="middle">外部伙伴不继承本方放行</text>
+  </g>
+</svg>

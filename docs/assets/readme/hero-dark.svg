@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="384" viewBox="0 0 1200 384" role="img" aria-labelledby="title desc">
+  <title id="title">CrewLink</title>
+  <desc id="desc">Two people discuss a project. Each works with their own AI teammate. The two agents hand off a document for review and return feedback.</desc>
+  <rect width="1200" height="384" rx="32" fill="#141D33"/>
+  <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <g id="project-links">
+      <path stroke="#9BAEFF" d="M144 163v52M134 173l10-10 10 10m-20 32 10 10 10-10"/>
+      <path stroke="#63D8C5" d="M1056 163v52m-10-42 10-10 10 10m-20 32 10 10 10-10"/>
+      <g opacity=".72">
+        <path stroke="#9BAEFF" d="M218 96h94c58 0 56-32 114-32h116m-12-10 12 10-12 10"/>
+        <path stroke="#63D8C5" d="M982 96h-94c-58 0-56-32-114-32H658m12-10-12 10 12 10"/>
+        <path stroke="#9BAEFF" d="M218 288h94c58 0 56 32 114 32h116M230 278l-12 10 12 10"/>
+        <path stroke="#63D8C5" d="M982 288h-94c-58 0-56 32-114 32H658m312-42 12 10-12 10"/>
+      </g>
+    </g>
+    <g id="conversation">
+      <path fill="#63D8C5" d="M595 51h24q20 0 20 19 0 10-8 16l2 12-15-9h-23a19 19 0 0 1 0-38"/>
+      <path fill="#9BAEFF" stroke="#141D33" d="M581 33h22a22 22 0 0 1 0 44h-18l-17 10 2-14a22 22 0 0 1 11-40Z"/>
+      <path stroke="#141D33" stroke-width="6" stroke-dasharray=".1 11" d="M581 55h24"/>
+    </g>
+    <g id="review" transform="translate(577 288)">
+      <path stroke="#9BAEFF" fill="#141D33" d="M8 0h23l15 15v39q0 8-8 8H8q-8 0-8-8V8q0-8 8-8Z"/>
+      <path stroke="#9BAEFF" d="M30 2v14h14M12 25h19M12 36h12M12 47h6"/>
+      <circle cx="45" cy="48" r="18" fill="#63D8C5" stroke="#141D33"/>
+      <path stroke="#141D33" d="m37 48 6 6 10-12"/>
+    </g>
+    <g id="colleague" transform="translate(144 96)">
+      <circle cx="-30" cy="-24" r="21" fill="#9BAEFF"/>
+      <path d="M-31 20C-49-42-27-53 0-53c25 0 41 19 35 48L15 28Z" fill="#9BAEFF"/>
+      <path fill="#141D33" stroke="#9BAEFF" d="M-14 6v20l24 9 5-14Q36 19 34-15 18-15 9-33 2-17-15-11c-12-10-21 10-4 15"/>
+      <path stroke="#9BAEFF" d="M15 21q-9 0-14-5m14-8q5 3 10-1"/>
+      <path stroke="#9BAEFF" stroke-width="5" d="M9-5v2m16-2v2"/>
+      <path fill="#9BAEFF" d="M-17 18q-28 4-34 33h96q-6-24-29-30L7 43Z"/>
+      <circle cx="-21" cy="4" r="4" fill="#141D33"/>
+    </g>
+    <g id="partner" transform="translate(1056 96)">
+      <path fill="#63D8C5" d="M-31-8q-15-13-5-33l11 4Q-4-62 25-47q24 16 6 54L14 19Z"/>
+      <path fill="#141D33" stroke="#63D8C5" d="M16 4c16 2 16-20 3-15L9-27Q-4-16-31-19q-6 36 17 40l3 11 27-8Z"/>
+      <path stroke="#63D8C5" d="M-14 21q10 1 15-4m-26-9q6 4 11 0"/>
+      <g stroke="#63D8C5" stroke-width="3">
+        <circle cx="-27" cy="-7" r="9"/><circle cx="-3" cy="-7" r="9"/>
+        <path d="M-18-8h6M6-9l12-3m-44 5v1m22-1v1"/>
+      </g>
+      <path fill="#63D8C5" d="M-13 24q15 9 31-6 27 6 33 33h-99q4-21 35-27Z"/>
+    </g>
+    <g id="agent" transform="translate(144 288)">
+      <path stroke="#9BAEFF" d="M-43 0a43 43 0 0 1 86 0M0-44v-8"/>
+      <circle cy="-54" r="5" fill="#9BAEFF"/>
+      <rect x="-52" y="-10" width="104" height="32" rx="12" fill="#9BAEFF"/>
+      <rect x="-39" y="-31" width="78" height="67" rx="26" fill="#141D33" stroke="#9BAEFF"/>
+      <rect x="-25" y="-18" width="58" height="39" rx="17" fill="#9BAEFF"/>
+      <path stroke="#141D33" stroke-width="6" d="M-5-3v8M15-3v8"/>
+      <path stroke="#9BAEFF" d="M-24 47h48"/>
+    </g>
+    <g id="partner-agent" transform="translate(1056 288)">
+      <path stroke="#63D8C5" d="M-43 0a43 43 0 0 1 86 0M0-44v-8"/>
+      <circle cy="-54" r="5" fill="#63D8C5"/>
+      <rect x="-52" y="-10" width="104" height="32" rx="12" fill="#63D8C5"/>
+      <rect x="-39" y="-31" width="78" height="67" rx="26" fill="#141D33" stroke="#63D8C5"/>
+      <rect x="-33" y="-18" width="58" height="39" rx="17" fill="#63D8C5"/>
+      <path stroke="#141D33" stroke-width="5" d="M-21 3q5-10 10 0M0 3q5-10 10 0"/>
+      <path stroke="#63D8C5" d="M-24 47h48"/>
+    </g>
+    <!-- The linked squares from build/icon.svg. -->
+    <g id="app-mark" transform="translate(297 132) scale(3)" stroke="#9BAEFF">
+      <rect x="2" y="18" width="18" height="18" rx="6" fill="#9BAEFF" stroke="none" opacity=".14"/>
+      <path d="m13 27 14-14" stroke-width="3.1"/>
+      <rect x="3.5" y="19.5" width="15" height="15" rx="5" stroke-width="2.6"/>
+      <rect x="20" y="4" width="18" height="18" rx="6" fill="#9BAEFF" stroke="none"/>
+      <path d="m25.5 13 2.5 2.5 4.5-5" stroke="#141D33" stroke-width="2.1"/>
+    </g>
+  </g>
+  <text id="wordmark" x="666" y="229" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Arial, sans-serif" font-weight="700" font-size="106" letter-spacing="-2" fill="#F0F4FF">CrewLink</text>
+</svg>

@@ -1,0 +1,76 @@
+:root {
+  color-scheme:light dark;
+  --bg:#F9F9FA; --paper:#FFFFFF; --ink:#222326; --muted:#666971; --line:#E9E9EB;
+  --outline:#DEDFE2; --hint:#F2F2F3; --selected:#EAEAEC; --blue:#3451BE; --warn:#B3261E;
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  background:var(--paper); color:var(--ink); accent-color:#4361EE;
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    --bg:#19191B; --paper:#1E1E20; --ink:#F0F0F1; --muted:#AFB0B6; --line:#353538;
+    --outline:#444449; --hint:#2C2C2F; --selected:#323235; --blue:#9BAEFF; --warn:#FF878B;
+  }
+}
+* { box-sizing:border-box; min-width:0; overflow-wrap:anywhere; }
+body { margin:0; }
+header, nav, .line { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+header { padding:12px max(16px, calc((100vw - 1000px) / 2)); background:var(--paper); border-bottom:1px solid var(--line); }
+header strong { font-size:20px; color:var(--blue); letter-spacing:-.5px; }
+nav { margin-left:auto; }
+main { width:min(100% - 28px,1000px); margin:28px auto 96px; }
+section { margin:0 0 20px; padding:16px 0; }
+section + section { border-top:1px solid var(--line); }
+.grid > section + section { border:0; }
+.compact { max-width:580px; margin:4vh auto; }
+.grid { display:grid; grid-template-columns:minmax(220px, 28%) minmax(0, 1fr); align-items:start; gap:16px; }
+h1 { font-size:20px; margin:0 0 10px; }
+h2 { font-size:16px; margin:0 0 8px; }
+p, blockquote { white-space:pre-wrap; margin:8px 0 14px; }
+small, .meta { color:var(--muted); font-size:13px; }
+button, input, select, textarea { font:inherit; font-size:16px; color:inherit; padding:9px 12px; border-radius:8px; border:1px solid var(--outline); max-width:100%; background:var(--paper); }
+label, input, textarea, select { display:block; width:100%; margin:6px 0 14px; }
+textarea { resize:vertical; }
+button { min-height:42px; font-size:14px; background:var(--ink); border-color:transparent; color:var(--paper); font-weight:600; cursor:pointer; }
+button:disabled { opacity:.55; cursor:wait; }
+button:enabled:hover { opacity:.85; }
+button.minor { background:var(--hint); color:var(--blue); border-color:transparent; }
+button.danger { background:var(--hint); color:var(--warn); border-color:transparent; }
+button.tab { width:100%; text-align:left; margin:0 0 8px; }
+:focus-visible { outline:3px solid var(--blue); outline-offset:3px; }
+.line > span { flex:1 1 110px; }
+.line { margin:8px 0; }
+.line > input:not([type=checkbox]) { flex:1 1 130px; margin:0; }
+input[type=checkbox] { width:auto; display:inline; margin:0 8px 0 0; }
+details { margin:18px 0 0; border-top:1px solid var(--line); padding:12px 0 0; }
+summary { cursor:pointer; color:var(--blue); font-weight:600; min-height:36px; }
+#notice:not(:empty) { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); background:var(--ink); color:var(--paper); padding:12px 18px; border-radius:12px; max-width:92vw; width:max-content; margin:0; }
+.scroll { max-height:54vh; overflow:auto; margin:12px 0; }
+article { border-bottom:1px solid var(--line); padding:10px 4px; }
+article p { margin:4px 0; }
+blockquote { padding:12px; border-left:3px solid var(--blue); background:var(--hint); }
+table { width:100%; border-collapse:collapse; text-align:left; font-variant-numeric:tabular-nums; }
+td, th { min-width:100px; padding:10px; border-bottom:1px solid var(--line); }
+th { position:sticky; top:0; background:var(--hint); }
+@media (max-width:680px) {
+  main { width:calc(100% - 20px); margin-top:12px; }
+  .grid { display:block; }
+  section { padding:12px 4px; }
+  nav { margin-left:0; }
+  button { min-height:44px; }
+  .compact { margin:0 auto; }
+}
+button + button { margin-inline-start:4px; }
+.line button + button, nav button + button, button.tab + button.tab { margin-inline-start:0; }
+@media (max-width:680px) {
+  td, th { min-width:68px; padding:9px 6px; }
+  th:first-child, td:first-child { position:sticky; left:0; background:var(--hint); }
+  th:first-child { z-index:1; }
+}
+
+button.tab { background:var(--selected); border-color:transparent; color:var(--ink); }
+button.tab.minor { color:var(--muted); background:transparent; }
+button.tab.minor:hover { background:var(--hint); }
+textarea { field-sizing:content; min-height:88px; max-height:48dvh; }
+@media(min-width:681px) {
+  .grid > section:first-child { padding-right:16px; border-right:1px solid var(--line); }
+}

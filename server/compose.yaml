@@ -1,0 +1,40 @@
+name: crewlink-team
+services:
+  server:
+    image: ${TEAM_IMAGE:-crewlink-server:1.0.0}
+    build: .
+    restart: unless-stopped
+    user: "${TEAM_UID:-1000}:${TEAM_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      CREWLINK_DATA_DIR: /data
+      TEAM_HOST: 0.0.0.0
+      TEAM_URL: https://${TEAM_DOMAIN:?请先填写域名}
+    volumes:
+      - ${TEAM_STORAGE:?请先填写数据目录}:/data
+    healthcheck:
+      test: ["CMD", "node", "probe.mjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+  web:
+    image: caddy:2-alpine
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TEAM_DOMAIN: ${TEAM_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - configuration:/config
+volumes:
+  certificates:
+  configuration:

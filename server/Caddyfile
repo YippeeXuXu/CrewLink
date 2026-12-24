@@ -1,0 +1,6 @@
+{$TEAM_DOMAIN} {
+    request_body {
+        max_size 6MB
+    }
+    reverse_proxy server:8787
+}

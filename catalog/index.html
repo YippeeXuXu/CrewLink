@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>CrewLink · 离线模板库</title>
+  <style>
+    * { box-sizing:border-box; }
+    body { margin:0; color:#242933; background:#f7f8fa; font:14px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+    main { max-width:800px; margin:auto; padding:clamp(20px,6vw,64px) 20px; }
+    header { margin-bottom:28px; }
+    h1,h2,p { margin:0; }
+    h1 { font-size:20px; letter-spacing:.02em; margin-bottom:8px; }
+    h2 { font-size:16px; font-weight:600; }
+    p { color:#535f71; }
+    article { display:flex; align-items:center; gap:24px; padding:24px; border:1px solid #e2e5e9; border-radius:12px; background:#fff; }
+    article + article { margin-top:12px; }
+    article div { flex:1; }
+    article span { display:block; font-size:12px; font-weight:500; color:#5262ad; margin-bottom:4px; }
+    article p { margin-top:6px; font-size:13px; }
+    a { display:inline-block; flex:none; color:#fff; background:#5262ad; padding:8px 16px; text-decoration:none; border-radius:8px; font-size:13px; font-weight:500; }
+    a:focus-visible { outline:2px solid #5262ad; outline-offset:3px; }
+    a:hover { background:#414f95; }
+    footer { margin:24px 0; font-size:13px; }
+    @media (max-width:560px) { article { flex-direction:column; align-items:flex-start; gap:16px; padding:20px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>CrewLink 离线模板库</h1>
+      <p>下载分享包，在桌面端的设置中打开「模板分享」，拖入文件。先核对完整文字和权限，再决定是否导入。</p>
+    </header>
+    <article>
+      <div>
+        <span>员工模板包 · 1 个岗位</span>
+        <h2>汇报陪练</h2>
+        <p>用听众的视角追问汇报中的关键假设，练习三十秒开场白和现场问答。</p>
+      </div>
+      <a href="rehearsal.crewlink-pack" download aria-label="下载汇报陪练员工模板包">下载模板包</a>
+    </article>
+    <article>
+      <div>
+        <span>技能包 · 1 项技能</span>
+        <h2>决议与提议分栏</h2>
+        <p>从会议记录中找出已决定、待拍板和待核实的事项，保留每项判断的原话依据。</p>
+      </div>
+      <a href="decisions.crewlink-pack" download aria-label="下载决议与提议分栏技能包">下载技能包</a>
+    </article>
+    <article>
+      <div>
+        <span>团队组合包 · 2 个岗位、1 项技能</span>
+        <h2>活动复盘小组</h2>
+        <p>主笔梳理目标和行动，复核员检查报名与签到数据。另附一项核对到场率的技能。</p>
+      </div>
+      <a href="event-review.crewlink-pack" download aria-label="下载活动复盘小组团队组合包">下载组合包</a>
+    </article>
+    <footer>
+      <p>导入后，请到「团队」的岗位模板库聘用员工。新技能默认关闭，需在「技能」中启用和分配。示例不会自行创建项目或发送消息。</p>
+    </footer>
+  </main>
+</body>
+</html>

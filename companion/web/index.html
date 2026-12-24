@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#FFFFFF">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1E1E20">
+<title>CrewLink 手机伴侣</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.mjs"></script>
+</head>
+<body>
+<header><img src="/icon.png" width="32" height="32" alt=""><strong>CrewLink</strong><span>手机伴侣</span><button class="link" id="leave" hidden>断开</button></header>
+<main>
+<section id="pair">
+  <h1>连接电脑</h1>
+  <p>在电脑上打开「设置」里的「手机伴侣」，填写本站地址，选定员工并生成配对码。</p>
+  <div id="address"></div>
+  <form id="join">
+    <label for="code">电脑上的 8 位配对码</label>
+    <input id="code" inputmode="numeric" autocomplete="off" pattern="[0-9]{8}" required maxlength="8" placeholder="输入配对码">
+    <button class="main">连接</button>
+  </form>
+  <details><summary>添加到手机主屏幕</summary><p>在 iPhone 的 Safari 中点「分享」，或在 Android 浏览器中打开菜单，选择「添加到主屏幕」或「安装应用」。安装后从主屏幕打开，再配对。</p></details>
+</section>
+<section id="verify" hidden>
+  <h1>在电脑上确认</h1>
+  <p>请将以下核对码输入自己的电脑。</p>
+  <output id="digits"></output>
+</section>
+<section id="workspace" hidden>
+  <div class="title"><h1 id="name"></h1><button id="refresh" class="link">刷新</button></div>
+  <nav aria-label="手机工作区">
+    <button data-tab="chat" aria-pressed="true">派活</button>
+    <button data-tab="tasks" aria-pressed="false">待办</button>
+    <button data-tab="daily" aria-pressed="false">日报</button>
+  </nav>
+  <section id="chat">
+    <form id="compose">
+      <label for="draft">交代工作</label>
+      <textarea id="draft" rows="4" placeholder="写下任务，或用手机键盘听写…"></textarea>
+      <div id="preview" hidden><img id="photo" alt="待发送的照片"><button type="button" class="link" id="remove">移除照片</button></div>
+      <div class="actions"><button id="camera" type="button">拍照</button><button class="link" id="album" type="button">选照片</button><button class="main" id="send" disabled>发送</button></div>
+      <input id="capture" type="file" capture="environment" accept="image/*" hidden>
+      <input id="choose" type="file" accept="image/*" hidden>
+    </form>
+    <h2>最近私聊</h2>
+    <div id="messages"></div>
+    <button class="link" hidden id="older">查看更早的消息</button>
+  </section>
+  <section id="tasks" hidden></section>
+  <section id="daily" hidden></section>
+</section>
+<p id="notice" role="status"></p>
+<noscript>请在支持 JavaScript 的浏览器中打开。</noscript>
+</main>
+</body>
+</html>

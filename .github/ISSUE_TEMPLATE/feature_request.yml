@@ -1,0 +1,22 @@
+name: 提出功能建议
+description: 从一件具体的工作说起。
+body:
+  - type: textarea
+    id: context
+    attributes:
+      label: 你想完成什么工作
+      description: 现在怎么做，哪一步最费力？请用虚构的人名和材料。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 怎样算解决了问题
+      description: 举一个能验证结果的例子。涉及多人或文件时，请说明谁能看、谁能改。
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: 已经试过的办法或设计草图（可选）
+      description: 请勿附带真实业务数据、账号或个人联系方式。
