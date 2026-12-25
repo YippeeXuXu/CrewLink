@@ -114,11 +114,6 @@ Different agents can work in parallel in a group. Each handles one assignment at
 
 CrewLink checks group membership and won’t guess between people with the same name. Questions, answers and reviews travel back along the original assignment. Mentioning a teammate in passing won’t activate them. There’s no fixed cutoff for revisions or rounds of collaboration.
 
-| --- | --- |
-| `direct` | The person doing the work delivers it. This is the default for new projects. |
-| `coordinator_summary` | The coordinator summarizes results and outstanding gaps. |
-| `off` | Automatic summaries and direct-delivery prompts are disabled. |
-
 ### Files, Office and PDF
 
 Read text, CSV / TSV, DOCX / XLSX / PPTX, PDF, legacy DOC / XLS / PPT, RTF, compatible WPS / ET files, EML and OFD. Browse ZIP / RAR / 7z archives read-only and read documents inside them a page at a time. Office and PDF parsing runs in an isolated `DocWorkerHost` process.

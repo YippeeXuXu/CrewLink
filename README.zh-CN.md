@@ -114,11 +114,6 @@
 
 按群成员身份精确派单，重名不猜。回问、答复和送审结果沿原单返回。正文提及不启动同事，返工次数或协作轮数也不会触发强制停工。
 
-| --- | --- |
-| `direct` | 执行人直接交付，新项目默认使用。 |
-| `coordinator_summary` | 协调员汇总成果和缺口。 |
-| `off` | 关闭自动汇总和直交提示。 |
-
 ### 文件与 Office / PDF
 
 可读取文本、CSV / TSV、DOCX / XLSX / PPTX、PDF、旧版 DOC / XLS / PPT、RTF、兼容的 WPS / ET、EML 和 OFD。ZIP / RAR / 7z 支持只读目录和包内文档分页读取。Office 与 PDF 由独立的 `DocWorkerHost` 进程隔离解析。
