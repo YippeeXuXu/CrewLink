@@ -1,7 +1,7 @@
 interface:
-  display_name: "需求对齐 · Work Preflight"
-  short_description: "把模糊要求变成一次能答完的问题和可以独立核实的交付标准。"
-  default_prompt: "用 $work-preflight 先查已有材料，一次问完会改变结果的问题，每项给推荐和取舍。用白话说明专业词如何改变验收。授权和信息足够就直接做，交付时讲清实测结果与未验项。"
+  display_name: "Work Preflight · 开工前总控"
+  short_description: "一次问清需求、用高杠杆术语重构意图、极限施压与受限轮次派单并实证验收。"
+  default_prompt: "用 work-preflight 在开工前对齐需求：先查一手证据并复述理解，所有阻塞问题一次问完，按需用少量高杠杆术语配人话重构与做深方案；若需派发子代理，按 02-agent-dispatch.md 的两段式极限施压（不可能目标+显式轮次配额+超高工程要求+硬验收地板）生成任务单并实证验收。"
 
 policy:
   allow_implicit_invocation: true
