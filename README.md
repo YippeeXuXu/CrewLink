@@ -79,7 +79,7 @@ If you’re introducing AI to a team or leading a forward-deployed engineering (
 
 Start with the built-in **steward**, an AI assistant you can talk to privately. You can leave the team site and the underlying architecture for later.
 
-1. **Connect your model.** In Settings → Models & Usage (设置 → 模型与用量), add your provider and credentials, then choose a default model. You can set a different model and reasoning effort for each role.
+1. **Connect your model.** In Settings → Models & Usage (设置 → 模型与用量), add your provider and credentials, then choose a default model. You can set a different model and response depth for each role.
 2. **Message the steward.** Describe the job as you would to a colleague. The steward can do it, route it to one teammate or put together a project group for you.
 3. **Keep what works.** Choose from [16 office role templates across 5 categories](packages/company-core/builtin-templates.js), covering project coordination and review, writing and presentations, data and spreadsheets, business support, and technology and automation. [Share packs](docs/M4-EXCHANGE.md) let you export, review and import roles and skills, so you can pass useful practices on to the community.
 
@@ -114,7 +114,6 @@ Different agents can work in parallel in a group. Each handles one assignment at
 
 CrewLink checks group membership and won’t guess between people with the same name. Questions, answers and reviews travel back along the original assignment. Mentioning a teammate in passing won’t activate them. There’s no fixed cutoff for revisions or rounds of collaboration.
 
-| Delivery mode | What happens |
 | --- | --- |
 | `direct` | The person doing the work delivers it. This is the default for new projects. |
 | `coordinator_summary` | The coordinator summarizes results and outstanding gaps. |
