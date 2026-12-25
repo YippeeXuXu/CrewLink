@@ -138,7 +138,7 @@ app.whenReady().then(() => {
     readClipboardText: () => window?.isFocused() ? clipboard.readText() : '',
     readClipboardAttachments: filesOnly => window?.isFocused() ? readAttachments(clipboard, process.platform, filesOnly) : {},
     openPath: path => shell.openPath(path), pickDirectory: async ({ defaultPath }) => {
-    const result = await dialog.showOpenDialog(window, { title: '选择工作区目录', ...(defaultPath ? { defaultPath } : {}), properties: ['openDirectory', 'createDirectory'] });
+    const result = await dialog.showOpenDialog(window, { title: '选择项目文件夹', ...(defaultPath ? { defaultPath } : {}), properties: ['openDirectory', 'createDirectory'] });
     return { path: result.canceled ? null : result.filePaths[0] ?? null };
   }, pickFiles: async () => {
     const result = await dialog.showOpenDialog(window, { title: '选择附件或项目文件', properties: ['openFile', 'multiSelections'] });

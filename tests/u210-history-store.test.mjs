@@ -51,22 +51,23 @@ test('U-210 · 本机联结按入群时点取最后 30 条可见历史，改档�
   assert.equal(joined.historyScope,'recent_30');
   const messages = () => store.listMessages(joined.roomId);
   const history = () => messages().filter(m => m.messageId.startsWith('partner:history:')).map(m => m.text);
-  assert.deepEqual(history(),notes.slice(-30));
-  assert.doesNotMatch(JSON.stringify(messages()),/保密|讲义\.pdf/);
+  const all = [...notes,'附件 · 讲义.pdf'];
+  assert.deepEqual(history(),all.slice(-30));
+  assert.doesNotMatch(JSON.stringify(messages()),/保密/);
   post('新增消息');
   await store.updateProject(project.id,{allowExternalDownload:true},actor);
   assert.deepEqual(history(),[...notes.slice(-29),'附件 · 讲义.pdf']);
   await store.updateProject(project.id,{allowExternalDownload:false},actor);
-  assert.deepEqual(history(),notes.slice(-30));
+  assert.deepEqual(history(),all.slice(-30));
   const change = patch => store.updateInviteGrant({linkId:id,...patch},actor);
   for (const [patch,expected,scope] of [
-    [{historyScope:'all'},notes,'all'],
-    [{historyScope:'recent_30'},notes.slice(-30),'recent_30'],
-    [{accessLevel:'participate'},notes.slice(-30),'recent_30'],
+    [{historyScope:'all'},all,'all'],
+    [{historyScope:'recent_30'},all.slice(-30),'recent_30'],
+    [{accessLevel:'participate'},all.slice(-30),'recent_30'],
     [{historyScope:'none',shareHistory:true},[],'none'],
-    [{shareHistory:true},notes,'all'],
+    [{shareHistory:true},all,'all'],
     [{shareHistory:false},[],'none'],
-    [{historyScope:'recent_30'},notes.slice(-30),'recent_30'],
+    [{historyScope:'recent_30'},all.slice(-30),'recent_30'],
   ]) {
     await change(patch);
     assert.deepEqual(history(),expected);
@@ -87,20 +88,55 @@ test('U-210 · 旧布尔 SQLite 联结与旧码迁移，未指定时不共享，
     await store.joinByCode({inviteCode},actor);
   }
   const old = reopen(db => {
-    db.exec('ALTER TABLE outgoing_links DROP COLUMN historyScope; ALTER TABLE joined_links DROP COLUMN historyScope');
+    db.exec('ALTER TABLE outgoing_links DROP COLUMN historyScope; ALTER TABLE joined_links DROP COLUMN historyScope;' +
+      'ALTER TABLE outgoing_links DROP COLUMN allowExternalDownload; ALTER TABLE joined_links DROP COLUMN allowExternalDownload');
     for (const {id,inviteCode} of db.prepare('SELECT id, inviteCode FROM outgoing_links').all()) {
       const payload = JSON.parse(Buffer.from(inviteCode.slice('crewlink://v1/'.length),'base64url'));
       delete payload.historyScope;
+      delete payload.allowExternalDownload;
       const code = 'crewlink://v1/' + Buffer.from(JSON.stringify(payload)).toString('base64url');
       db.prepare('UPDATE outgoing_links SET inviteCode=? WHERE id=?').run(code,id);
     }
   });
   const links = old.listOutgoingLinks(actor);
   assert.deepEqual(links.map(l => l.historyScope),['none','all']);
+  assert.ok(links.every(l=>!l.allowExternalDownload && !old.previewInvite(l.inviteCode,actor).allowExternalDownload));
   assert.deepEqual(old.listJoinedLinks(actor).map(l => l.historyScope),['none','all']);
   assert.deepEqual(links.map(l => old.previewInvite(l.inviteCode,actor).historyScope),['none','all']);
   const payload = old.invitePayload(links[1].inviteCode,actor);
   const forged = 'crewlink://v1/' + Buffer.from(JSON.stringify({...payload,historyScope:'recent_999'})).toString('base64url');
   assert.throws(() => old.invitePayload(forged,actor),{code:'link/invalid-code'});
   assert.equal((await old.updateInviteGrant({linkId:links[1].id,historyScope:'recent_30'},actor)).historyScope,'recent_30');
+});
+
+test('同群不同邀请码互见公开消息和附件名，旧引用、私人回执及原始过程不外发',async t => {
+  const {store,project,invite,post} = fixture(t);
+  const before = post('仅入群前可见');
+  const a = await store.joinByCode(invite({accessLevel:'chat_only'}),actor);
+  const b = await store.joinByCode(invite({accessLevel:'read_only'}),actor);
+  assert.equal(a.accessLevel,'coordinate');
+  assert.equal(a.allowExternalDownload,true);
+  assert.equal(store.capabilities(a.roomId,actor).canInvokeEmployees,true);
+  assert.equal(store.capabilities(b.roomId,actor).canChat,false);
+  const peer = {kind:'peer-human',callerId:'guest',nodeId:b.peerNodeId};
+  await store.updateProject(project.id,{allowExternalDownload:false},actor);
+  assert.equal(store.getProject(b.roomId).allowExternalDownload,false);
+  const members = store.getProject(a.roomId).members.map(m=>m.principalId);
+  store.appendMessage({roomId:a.roomId,role:'user',text:'跨码发言',audience:members,visibilityScope:'room_public'},actor);
+  post('引用后的新发言',{replyTo:{messageId:before.messageId}});
+  post('私人审批',{visibilityScope:'owner_only'});
+  post('公开结论 <think>隐私</think> /Users/test/confidential.txt',{role:'assistant',
+    authorPrincipalId:'local:steward',process:[{stderr:'隐私'}],thinking:'隐私',toolCalls:[{args:'隐私'}],
+    attachments:[{id:'private-id',name:'成果.pdf',text:'隐私',ocrText:'隐私',size:6}]});
+  for (const messages of [store.visibleMessages(project.id,peer),store.listMessages(b.roomId)]) {
+    assert.equal(messages.filter(m=>m.text==='跨码发言').length,1);
+    assert.equal(messages.filter(m=>m.text==='引用后的新发言').length,1);
+    assert.match(JSON.stringify(messages),/公开结论.*成果\.pdf/);
+    assert.doesNotMatch(JSON.stringify(messages),/仅入群前可见|private-id|隐私|私人审批|confidential/);
+  }
+  assert.equal(store.listMessages(a.roomId).filter(m=>m.text==='跨码发言').length,1);
+  const c = await store.joinByCode(invite({historyScope:'all'}),actor);
+  assert.equal(store.listMessages(c.roomId).filter(m=>m.text==='跨码发言').length,1);
+  await store.revokeInvite({linkId:b.sourceInviteId},actor);
+  assert.deepEqual(store.visibleMessages(project.id,peer),[]);
 });

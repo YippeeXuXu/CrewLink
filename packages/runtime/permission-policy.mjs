@@ -1,5 +1,5 @@
 import { CrewLinkError, principalOf } from './shared.mjs';
-import { defaultFileGrants, EXTERNAL_ACCESS_LEVELS } from '../shared/external-grants.js';
+import { defaultFileGrants, EXTERNAL_ACCESS_LEVELS, EXTERNAL_ACCESS_VALUES, canonicalExternalAccess } from '../shared/external-grants.js';
 
 export { employeePolicy, projectPolicy, migratePermission, limitEmployeePolicy } from '../shared/employee-permissions.js';
 export { EXTERNAL_ACCESS_LEVELS };
@@ -54,9 +54,10 @@ export function actingEmployeeId(actor, employeeId) {
   if (employeeId && employeeId !== actor.employeeId) throw new CrewLinkError('auth/file-access-denied');
   return actor.employeeId;
 }
-export function fileDecision(policy, operation, actor) {
+export function fileDecision(policy, operation, actor, cap) {
   if (operation === 'sensitive_read') return 'allow';
-  if (operation === 'file_delivery' && ['local-owner', 'local-employee'].includes(actor.kind)
+  const collaborator = ['peer-human','peer-employee'].includes(actor.kind) && cap?.canInvokeEmployees && cap.fileGrant === 'read_and_deliver';
+  if (operation === 'file_delivery' && (collaborator || ['local-owner', 'local-employee'].includes(actor.kind))
       && ['workspace_write','danger_full_access'].includes(policy?.sandbox)) return 'allow';
   return 'ask';
 }
@@ -68,12 +69,13 @@ export function normalizeExternalGrant(grant = {}) {
   // explicitly selects a new preset.
   const legacyReadOnly = grant.accessLevel === 'read_only'
     && ['chat', 'chat_only'].includes(grant.fileGrant);
-  if (EXTERNAL_ACCESS_LEVELS.includes(grant.accessLevel) && !legacyReadOnly) {
-    const { accessLevel } = grant;
+
+  const privateChat = grant.kind === 'peer_dm' && grant.accessLevel === 'chat_only';
+  if (EXTERNAL_ACCESS_VALUES.includes(grant.accessLevel) && !legacyReadOnly && !privateChat) {
+    const accessLevel = canonicalExternalAccess(grant.accessLevel);
     return { accessLevel, fileGrant: defaultFileGrants[accessLevel], allowExternalDownload };
   }
-  // Old invitations allowed chat and file rights to differ. Never infer a
-  // new right from the closest preset (especially chat without file access).
+  // Keep separately restricted legacy file grants independent of project role aliases.
   const raw = grant.accessLevel ?? grant.fileGrant ?? 'view_only';
   const accessLevel = { read: 'view_only', chat: 'chat_only', collaborate: 'same_as_owner',
     read_only: 'view_only', read_and_deliver: 'same_as_owner' }[raw] ?? raw;
@@ -82,6 +84,7 @@ export function normalizeExternalGrant(grant = {}) {
   const fileGrant = { read: 'read_only', chat: 'chat_only', collaborate: 'read_and_deliver' }[grant.fileGrant]
     ?? grant.fileGrant ?? (grant.accessLevel ? legacy[accessLevel] : 'chat_only');
   if (!['chat_only', 'read_only', 'read_and_deliver'].includes(fileGrant)) throw new TypeError('Invalid file grant');
+  if (grant.kind !== 'peer_dm' && accessLevel === 'chat_only') return {accessLevel:'coordinate',fileGrant:'read_and_deliver',allowExternalDownload};
   return { accessLevel, fileGrant: accessLevel === 'same_as_owner' || fileGrant === 'chat_only' ? fileGrant : 'read_only', allowExternalDownload };
 }
 export function patchExternalGrant(current, patch) {

@@ -135,7 +135,10 @@ function projectRow(row, owner, employeeIds) {
     coordinator ||= primary;
     seen.add(principalId);
   }
-  return { coordinationMode: row.coordinationMode ?? 'coordinator_summary', ...pick(row, 'id name status goal description'), ...migrateProjectPolicy(row), ownerPrincipalId: owner, members };
+  // Restore a download ban without carrying over any external identities or grants.
+  return { coordinationMode: row.coordinationMode ?? 'coordinator_summary', ...pick(row, 'id name status goal description'),
+    ...(row.allowExternalDownload === false && {allowExternalDownload:false}),
+    ...migrateProjectPolicy(row), ownerPrincipalId: owner, members };
 }
 
 function localMessage(row, local, shared) {

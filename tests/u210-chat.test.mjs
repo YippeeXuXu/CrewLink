@@ -33,7 +33,7 @@ test('U-210 · 发起方两个 @ 入口展示归属，外部真人及同 ID 随�
   type('@访客 请查收');
   checkPublic(await send(),partner.principalId);
   type('＠');
-  assert.equal(menu().items.find(i=>i.label==='所有人').description,'提及 4 位成员 · 安排 2 位本方员工');
+  assert.equal(menu().items.find(i=>i.label==='所有人').description,'通知全群，不安排员工');
   assert.equal(menu().items.find(i=>i.id===partner.principalId).description,'外部伙伴');
   const pick = menu().items.find(i=>i.id===helper.principalId);
   assert.match(pick.description,/外部员工.*访客/);
@@ -42,7 +42,7 @@ test('U-210 · 发起方两个 @ 入口展示归属，外部真人及同 ID 随�
   checkPublic(await send(),helper.principalId);
 });
 
-test('U-210 · 混合点名只投本方员工，保留外部提及正文和普通群默认派单', async t => {
+test('U-210 · 混合点名只投本方员工，保留外部提及正文，普通群聊不派单', async t => {
   const {type,select,send} = await host(t);
   type('@访客 请核对');
   select().onChange(designer.id);
@@ -53,7 +53,7 @@ test('U-210 · 混合点名只投本方员工，保留外部提及正文和普�
   type('@小安 @写作员工 @设计员工 一起核对');
   assert.deepEqual((await send()).employeeIds,[writer.id,designer.id]);
   type('普通交办');
-  assert.equal((await send()).employeeId,writer.id);
+  assert.equal((await send()).employeeId,undefined);
 });
 
 test('U-210 · 同名、保留名称与没有本机员工的群都不能误派默认员工', async t => {
@@ -88,7 +88,7 @@ test('U-210 · 编辑途中外部伙伴退出，草稿和重启恢复都不能�
   assert.equal(restored.calls.some(c=>c.method==='chat:send'),false);
 });
 
-test('U-213 · 加入方工具栏与键入 @ 显示同一名单，发言档可提及对方员工但不能派单', async t => {
+test('U-213 · 加入方工具栏与键入 @ 显示同一名单，可提及未授权的对方员工但不能派单', async t => {
   const h = harness(t);
   const link = {id:'joined', roomId:project.id, accessLevel:'participate', connectionStatus:'connected', broughtEmployeeIdsJson:[]};
   const teacher = {principalId:'peer:host:writer', name:'主讲老师', role:'executor', assignable:false};
@@ -121,15 +121,15 @@ test('U-213 · 加入方工具栏与键入 @ 显示同一名单，发言档可�
   assert.equal((await send()).employeeId,writer.id);
 });
 
-test('U-213 · 发起方只带一名员工时也能从两个入口提及所有人，派单限本方员工', async t => {
+test('U-213 · 发起方只带一名员工时也能从两个入口提及所有人，仅通知不派单', async t => {
   const {type,menu,select,send} = await host(t,[...project.members.slice(0,2),partner,helper]);
   type('@');
   const all = menu().items.find(o => o.label === '所有人');
-  assert.equal(all.description,'提及 3 位成员 · 安排 1 位本方员工');
+  assert.equal(all.description,'通知全群，不安排员工');
   type('');
   select().onChange(select().options.find(o => o.label === '@所有人').value);
   const post = await send();
   assert.equal(post.text,'@所有人 ');
-  assert.equal(post.employeeId,writer.id);
+  assert.equal(post.employeeId,undefined);
   assert.equal(post.remoteEmployeeIds,undefined);
 });

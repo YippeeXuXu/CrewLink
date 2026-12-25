@@ -1,5 +1,5 @@
 import { HISTORY_SCOPES, historyFields, historyScopeOf } from '../packages/shared/history-scope.js';
-import { canAssign, canPost, EXTERNAL_ACCESS_LEVELS } from '../packages/shared/external-grants.js';
+import { canonicalExternalAccess, DEFAULT_EXTERNAL_ACCESS, canAssign, canPost, EXTERNAL_ACCESS_VALUES } from '../packages/shared/external-grants.js';
 import { constants, closeSync, fstatSync, openSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
@@ -7,6 +7,7 @@ import { createNodeIdentity } from '../packages/core/contracts/actor.mjs';
 import { computeRunId } from '../packages/core/contracts/run-ledger.mjs';
 import { openDatabase, requireOwner, CrewLinkError, transaction, principalOf } from '../packages/runtime/shared.mjs';
 import { publicMember, publicText } from '../packages/runtime/partner-public.mjs';
+import { partnerTransfers } from '../packages/p2p/partner-attachments.mjs';
 import { projectBridge, digest, name, normalizeAssignable } from '../packages/p2p/partner-project.mjs';
 import { openTransport, deadline, disconnect, selectedPath, request, exchangeBytes } from '../packages/p2p/partner-transport.mjs';
 
@@ -19,12 +20,12 @@ const historyOptions = {
 };
 const choice = { projectId:id, employeeIds:{ type:'array', items:id, maxItems:Number.MAX_SAFE_INTEGER }, allowEmployees:{ type:'boolean' } };
 const integer = maximum => ({ type:'number', integer:true, minimum:1, maximum });
-const access = { ...string(16), enum:EXTERNAL_ACCESS_LEVELS };
+const access = { ...string(16), enum:EXTERNAL_ACCESS_VALUES };
 export const PARTNER_SCHEMAS = {
   'partner:state':object({}), 'partner:resume':object({}), 'partner:pause':object({}),
   'partner:preview':object({ code:string(8192) }),
   'partner:setEmployees':object({ id, employeeIds:{ type:'array', items:id, maxItems:100 } }),
-  'partner:invite':object({ ...choice, ...historyOptions, expiresAt:integer(Number.MAX_SAFE_INTEGER), maxUses:integer(Number.MAX_SAFE_INTEGER), access }),
+  'partner:invite':object({ ...choice, ...historyOptions, expiresAt:integer(Number.MAX_SAFE_INTEGER), maxUses:integer(Number.MAX_SAFE_INTEGER), access:{...access,optional:true} }),
   'partner:join':object({ ...choice, code:string(8192) }),
   'partner:sync':object({ id }), 'partner:revoke':object({ id }), 'partner:remove':object({ id }),
   'partner:assign':object({ id, text:string(exchangeBytes), employeeIds:{ type:'array', items:id, minItems:1, maxItems:Number.MAX_SAFE_INTEGER },
@@ -72,9 +73,22 @@ function remoteMembers(nodeId, grant) {
   return result;
 }
 function updateRemoteGrant(link, grant) {
-  if (!grant || typeof grant !== 'object' || ![...EXTERNAL_ACCESS_LEVELS, 'chat_only', 'view_only', 'same_as_owner'].includes(grant.access)) fail();
+  if (!grant || typeof grant !== 'object' || ![...EXTERNAL_ACCESS_VALUES, 'view_only', 'same_as_owner'].includes(grant.access)) fail();
   if (!Array.isArray(link.remoteSelected)) link.remoteSelected = link.remoteEmployees ?? [];
-  link.remoteAccess = grant.access;
+  link.remoteAccess = canonicalExternalAccess(grant.access);
+  link.fileGrant = grant.fileGrant ?? (grant.access === 'view_only' ? 'chat_only' : undefined);
+  link.peers = [];
+  if (link.managed && Array.isArray(grant.peers)) {
+    // Display only. Never merge these IDs into the remote assignment list.
+    const seen = new Set();
+    for (const peer of grant.peers) {
+      const key = peer?.principalId;
+      if (typeof key !== 'string' || !/^(?:human|peer):[a-f0-9]{64}$/.test(key) ||
+          key === 'human:'+link.nodeId || seen.has(key)) fail();
+      seen.add(key);
+      link.peers.push({principalId:key,...publicMember(peer,'member',false)});
+    }
+  }
   link.members = grant.members ? remoteMembers(link.nodeId, grant) : [];
   if (link.managed && !link.members.length) fail();
   if (grant.historyScope !== undefined && !HISTORY_SCOPES.includes(grant.historyScope)) fail();
@@ -117,11 +131,19 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   }
   const links = () => all('link').map(link => stillBound(link) ? link : {...link,revoked:true});
   const bridge = projectBridge({ store, actor, onMessage, onChanged, redactText, links,
+    onFiles:(...args) => transfers.track(...args),
     omitted:(link,seq,reason) => put('omitted',{id:'omitted:'+link.id+':'+seq,linkId:link.id,seq,reason}),
     assignmentFor:(link, seq) => {
       const task = get('assignment', `${link.id}:${seq}`);
       return task?.linkId === link.id && task.seq === seq ? task : null;
     } });
+  const transfers = partnerTransfers({runtime,actor,db,active,bridge,hostGrant,onChanged,
+    onReady(link,message) {
+      if (!link.host || !message.messageId.startsWith('partner:assign:')) return;
+      const task = all('dispatch').find(t => t.linkId === link.id && t.messageId === message.messageId && t.status === 'pending');
+      if (task) dispatchAssignment(link,{...task,actor:bridge.remoteActor(link,task.senderEmployeeId)});
+    }});
+  runtime.attachments.setPartnerAccess(transfers.assertAttachmentAccess,actor);
   const dispatchKey = (link, requestId) => `${link.id}:${requestId}`;
   function savePendingDispatch(link, task) {
     const id = dispatchKey(link, task.requestId);
@@ -178,7 +200,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   }
   function changed(link) {
     const { members, remoteAccess, historyScope, allowExternalDownload, employees } = link;
-    return JSON.stringify([members, remoteAccess, historyScope, allowExternalDownload, employees, link.remoteAssignable]);
+    return JSON.stringify([members, link.peers, link.fileGrant, remoteAccess, historyScope, allowExternalDownload, employees, link.remoteAssignable]);
   }
   function bind(link) {
     if (link.managed) return store.bindRemotePeer(link.inviteId,
@@ -225,7 +247,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   async function reconcileRemoteEmployees(link) {
     if (link.host) return;
     if (link.managed) {
-      await store.syncRemoteRoom(link.id, { members:link.members, accessLevel:link.remoteAccess,
+      await store.syncRemoteRoom(link.id, { members:link.members, peers:link.peers, accessLevel:link.remoteAccess, fileGrant:link.fileGrant,
         ...historyFields(link), allowExternalDownload:link.allowExternalDownload,
         employeeIds:link.employees.map(e => e.id), connectionStatus:'connected' },actor);
       onChanged(link.projectId);
@@ -283,11 +305,13 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       } catch (error) { await bridge.remove(link); throw error; }
     }
     guard(epoch);
+    link.fileTransfer = message.fileTransfer === 1;
     const grant = hostGrant(link);
+    put('link',link);
     if (message.removalNotice === true) removalNotices.add(connection);
     attach(link.id, connection);
     onChanged(link.projectId);
-    return { id:link.id, welcome:{ label:label(), title:publicText(redactText(bridge.project(link.projectId).name)), employees:link.shareEmployees ? link.employees : [], ...grant } };
+    return { id:link.id, welcome:{ fileTransfer:1, label:label(), title:publicText(redactText(bridge.project(link.projectId).name)), employees:link.shareEmployees ? link.employees : [], ...grant } };
   }
   function dispatchAssignment(link, task) {
     const id = dispatchKey(link, task.requestId), record = get('dispatch', id);
@@ -301,6 +325,16 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       saveRejectedDispatch(link, task.requestId, code, { seq:task.seq, messageId:task.messageId });
       return { rejected:{ seq:task.seq, code, requestId:task.requestId } };
     }
+    // A task with files starts exactly once, after its verified local copies
+    // are available. Never start an incomplete assignment on restart.
+    const trigger = store.getMessage(task.messageId);
+    if (trigger?.attachments.some(file => file.transferStatus === 'unavailable')) {
+      const code = 'attachment/content-changed';
+      saveRejectedDispatch(link,task.requestId,code,{seq:task.seq,messageId:task.messageId});
+      return {rejected:{seq:task.seq,code,requestId:task.requestId}};
+    }
+    if (trigger?.attachments.some(file => file.transferStatus))
+      return {result:{seq:task.seq,pending:true}};
     const expected = task.employeeIds.map(employeeId => ({
       employeeId,
       runId:computeRunId({ roomId:link.projectId, triggerMessageId:task.messageId, employeePrincipalId:'local:' + employeeId }),
@@ -344,6 +378,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     if (enrolled?.managed && enrolled.host && !stillBound(enrolled) && sessions.get(id) === connection)
       return {removed:true};
     const link = active(id, connection);
+    if (body.file && link.fileTransfer) return transfers.serve(id,connection,body.file);
     if (body.leave === true) return serial(async () => {
       await remove(active(id, connection), false);
       stopAfterReply(connection);
@@ -389,9 +424,14 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       if (outcome.result) assignments.push(outcome.result);
       if (outcome.rejected) rejected.push(outcome.rejected);
     }
+    if (Array.isArray(body.pending)) for (const requestId of body.pending.slice(0,32)) {
+      if (typeof requestId !== 'string' || requestId.length > 36) continue;
+      const record = get('dispatch',dispatchKey(link,requestId));
+      if (record?.status === 'started') assignments.push(startedAck(record));
+      else if (record?.status === 'rejected') rejected.push({seq:record.seq,requestId,code:record.code});
+    }
     const reset = grant.shareHistory && (body.shareHistory !== true ||
-      (body.historyScope !== undefined && body.historyScope !== grant.historyScope) ||
-      grant.allowExternalDownload !== body.allowExternalDownload);
+      (body.historyScope !== undefined && body.historyScope !== grant.historyScope));
     const batch = bridge.outgoing(link, reset ? 0 : body.after);
     const receivedThrough = received.through ?? body.batch.through;
     link.received = Math.max(link.received, receivedThrough);
@@ -399,6 +439,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       link.lastSync = now();
       put('link', link);
     }
+    transfers.pump(link,connection);
     return { batch, grant, reset,
       ...(assignments.length && { assignments }),
       ...(rejected.length && { rejected }) };
@@ -406,13 +447,13 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   async function connect(link, token, epoch, payload) {
     guard(epoch);
     const localLabel = label();
-    const { connection, welcome } = await (await transport).connect({ ...link, onRemoved:async source => {
+    const { connection, welcome } = await (await transport).connect({ ...link, onFile:(connection,file) => transfers.serve(link.id,connection,file), onRemoved:async source => {
       guard(epoch);
       if (sessions.get(link.id) !== source) fail();
       await remove(get('link',link.id), false);
       stopAfterReply(source);
     }, details:{
-      label:localLabel, employees:link.employees, allowEmployees:link.allowEmployees, token
+      label:localLabel, employees:link.employees, allowEmployees:link.allowEmployees, token, fileTransfer:1
     } });
     if (token) link.localLabel = localLabel;
     try {
@@ -422,8 +463,9 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
         await remove(get('link', link.id));
         fail('removed');
       }
+      link.fileTransfer = welcome.fileTransfer === 1;
       if (token && !link.managed) {
-        if (![...EXTERNAL_ACCESS_LEVELS, 'chat_only', 'view_only'].includes(welcome.access)) fail();
+        if (![...EXTERNAL_ACCESS_VALUES, 'view_only'].includes(welcome.access)) fail();
         link.shareEmployees = welcome.allowEmployees === true && canPost(welcome.access);
         await bridge.enroll(link, welcome);
         updateRemoteGrant(link,welcome);
@@ -432,8 +474,8 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
         catch (error) { await bridge.remove(link); throw error; }
       } else {
         link.label = name(welcome.label);
-        const historyChanged = historyScopeOf(link) !== historyScopeOf(welcome) ||
-          link.allowExternalDownload !== welcome.allowExternalDownload;
+        const historyChanged = historyScopeOf(link) !== historyScopeOf(welcome);
+        const downloadChanged = !token && link.allowExternalDownload !== welcome.allowExternalDownload;
         if (!token && link.shareHistory && historyChanged) await store.clearRemoteHistory(link.id,actor,link.projectId);
         if (historyScopeOf(welcome) !== 'none' && historyChanged) link.received = 0;
         updateRemoteGrant(link,welcome);
@@ -447,6 +489,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
         guard(epoch);
         if (!token && get('link',link.id)?.revoked) fail('removed');
         put('link', link);
+        if (downloadChanged) transfers.policyChanged(link);
         bridge.assertLink(get('link', link.id));
       }
       attach(link.id, connection);
@@ -462,12 +505,14 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   }
   function updateGuestAssignments(current, batch, response) {
     const results = new Map();
-    for (const item of response.assignments ?? []) results.set(item.seq, { ok:item.ok !== false, code:item.code });
+    for (const item of response.assignments ?? []) results.set(item.seq, { pending:item.pending, ok:item.ok !== false, code:item.code });
     for (const item of response.rejected ?? []) results.set(item.seq, { ok:false, code:item.code });
     const sent = new Set((batch.items ?? []).filter(item => item.assign).map(item => item.seq));
     for (const task of all('assignment')) {
       if (task.linkId !== current.id || task.status === 'rejected') continue;
       const result = results.get(task.seq);
+      if (result?.pending) { put('assignment',{...task,waitingFiles:true}); continue; }
+      if (task.waitingFiles && !result && current.canAssign) continue;
       if (result?.ok) {
         db.prepare('DELETE FROM records WHERE kind=? AND id=?').run('assignment', task.id);
         continue;
@@ -494,7 +539,9 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
         await reconcileRemoteEmployees(link);
       }
       const batch = link.canSend ? bridge.outgoing(link, link.sent) : { items:[], through:store.latestMessageSeq(link.projectId) };
-      const response = await request(connection, { batch, after:link.received, ...historyFields(link), allowExternalDownload:link.allowExternalDownload }, exchangeBytes);
+      const pending = all('assignment').filter(t => t.linkId === id && t.waitingFiles && t.status === 'pending')
+        .slice(0,32).map(t => t.requestId);
+      const response = await request(connection, { batch, ...(pending.length && {pending}), after:link.received, ...historyFields(link), allowExternalDownload:link.allowExternalDownload }, exchangeBytes);
       const current = active(id, connection);
       if (response.removed === true) {
         await remove(current);
@@ -502,8 +549,8 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       }
       const oldSent = current.sent, oldReceived = response.reset ? 0 : current.received;
       const grantBefore = changed(current);
-      if (current.shareHistory && response.grant && (historyScopeOf(current) !== historyScopeOf(response.grant) ||
-          current.allowExternalDownload !== response.grant.allowExternalDownload)) {
+      const downloadChanged = response.grant && current.allowExternalDownload !== response.grant.allowExternalDownload;
+      if (current.shareHistory && response.grant && historyScopeOf(current) !== historyScopeOf(response.grant)) {
         await store.clearRemoteHistory(current.id,actor,current.projectId);
         onChanged(current.projectId);
       }
@@ -512,6 +559,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       const grantChanged = grantBefore !== changed(current);
       if (grantChanged) await reconcileRemoteEmployees(current);
       active(id,connection);
+      if (downloadChanged) transfers.policyChanged(current);
       bridge.receive(current, response.batch);
       const nextReceived = response.batch.through;
       transaction(db, () => {
@@ -524,6 +572,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
           put('link', current);
         }
       });
+      transfers.pump(current,connection);
       if (grantChanged && !current.managed) onChanged(current.projectId);
       return { sent:batch.items.length, received:response.batch.items.length,
         more:(batch.more && batch.through>oldSent) || (response.batch.more && nextReceived>oldReceived),
@@ -597,7 +646,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     transport = null;
     const ids = [...sessions.keys()];
     sessions.clear();
-    const drained = Promise.allSettled(syncing.values());
+    const drained = Promise.allSettled([...syncing.values(),transfers.pause()]);
     try {
       for (const id of ids) status(get('link',id),'offline');
     } finally {
@@ -650,6 +699,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   async function remove(link, closeSession = true) {
     if (!link || link.revoked) fail();
     put('link', { ...link, revoked:true });
+    transfers.stop(link.id);
     for (const task of all('assignment'))
       if (task.linkId === link.id) db.prepare('DELETE FROM records WHERE kind=? AND id=?').run('assignment', task.id);
     for (const task of all('dispatch'))
@@ -710,11 +760,11 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     const assignmentRows = all('assignment'), skipped=all('omitted');
     return { running:Boolean(transport), nodeId:identity.nodeId,
       invites:all('invite').filter(i => i.identity === identity.nodeId && !i.revoked).map(({ id, projectId, access, expiresAt, uses, maxUses, historyScope, shareHistory }) =>
-        ({ id, projectId, access, expiresAt, uses, maxUses, ...historyFields({historyScope,shareHistory}) })),
+        ({ id, projectId, access:canonicalExternalAccess(access), expiresAt, uses, maxUses, ...historyFields({historyScope,shareHistory}) })),
       links:links().filter(l => l.identity === identity.nodeId && !l.revoked && !l.managed).map(link => {
         const { id, projectId, nodeId, host, label, lastSync, inviteId } = link;
         const connection = sessions.get(id);
-        const effective = host ? link.access : link.remoteAccess ?? (link.canSend ? 'chat_only' : 'read_only');
+        const effective = canonicalExternalAccess(host ? link.access : link.remoteAccess ?? (link.canSend ? 'chat_only' : 'read_only'));
         const assignable = host ? (canAssign(link.access) ? bridge.assignable(link.projectId) : [])
           : (link.canAssign ? normalizeAssignable(link.remoteAssignable ?? []) : []);
         const project = store.getProject(link.projectId);
@@ -747,9 +797,9 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     });
     const {connection, welcome} = await network.connect({ticket,nodeId,inviteId,details:{token,preview:true}});
     try {
-      if (!EXTERNAL_ACCESS_LEVELS.includes(welcome.access)) fail();
+      if (!canonicalExternalAccess(welcome.access)) fail();
       return {kind:'project_group', label:name(welcome.label), hostLabel:name(welcome.hostLabel),
-        accessLevel:welcome.access, ...historyFields(welcome),
+        accessLevel:canonicalExternalAccess(welcome.access), ...historyFields(welcome),
         allowExternalDownload:welcome.allowExternalDownload === true, members:remoteMembers(nodeId,welcome)};
     } finally { disconnect(connection); }
   }
@@ -813,12 +863,12 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     await sync(id);
     return managed ? store.listJoinedLinks(actor).find(row => row.id === id) : state();
   }
-  async function assignRemote(id, targets, text, employeeId, triggerMessageId) {
+  async function assignRemote(id, targets, text, employeeId, triggerMessageId, attachments = [], replyTo) {
     const link = await ensureRemote(id);
     const prefix = 'peer:' + link.nodeId + ':';
     if (!targets.length || new Set(targets).size !== targets.length ||
         targets.some(key => !key.startsWith(prefix) || !link.members.some(m => m.principalId === key && m.assignable))) fail('denied');
-    return operations.assign({ id,text,employeeIds:targets.map(key => key.slice(prefix.length)),employeeId,requestId:triggerMessageId,triggerMessageId });
+    return operations.assign({ id,text,employeeIds:targets.map(key => key.slice(prefix.length)),employeeId,requestId:triggerMessageId,triggerMessageId,attachments,replyTo });
   }
   const operations = {
     state,
@@ -826,7 +876,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     setEmployees:({ id, employeeIds }) => setEmployees(id,employeeIds,false),
     resume:async () => { await start(); return state(); },
     pause:async () => { await pause(); return state(); },
-    invite:async ({ projectId, employeeIds, expiresAt, maxUses, allowEmployees, access, historyScope, shareHistory }) => {
+    invite:async ({ projectId, employeeIds, expiresAt, maxUses, allowEmployees, access = DEFAULT_EXTERNAL_ACCESS, historyScope, shareHistory }) => {
       const employees = bridge.localEmployees(projectId, employeeIds);
       if (expiresAt <= now() || expiresAt - now() > 30 * 86400000) fail('expiry');
       const ticket = await (await start()).ticket();
@@ -834,7 +884,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       const id = randomUUID(), token = randomBytes(32).toString('hex');
       const code = prefix + Buffer.from(JSON.stringify({ inviteId:id, nodeId:identity.nodeId, ticket, token })).toString('base64url');
       if (code.length > 8192) fail();
-      put('invite', { id, identity:identity.nodeId, projectId, employees, access, allowEmployees, ...historyFields({historyScope,shareHistory}),
+      put('invite', { id, identity:identity.nodeId, projectId, employees, access:canonicalExternalAccess(access), allowEmployees, ...historyFields({historyScope,shareHistory}),
         expiresAt, maxUses, uses:0, hash:digest(token) });
       return { id, code };
     },
@@ -851,7 +901,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
     },
     revoke:async ({ id }) => { await revoke(get('invite', id)); await stopIfIdle(); return state(); },
     remove:async ({ id }) => { await leave(get('link', id)); await stopIfIdle(); return state(); },
-    assign:async ({ id, text, employeeIds, employeeId, requestId = randomUUID(), triggerMessageId }) => {
+    assign:async ({ id, text, employeeIds, employeeId, requestId = randomUUID(), triggerMessageId, attachments = [], replyTo }) => {
       const link = get('link', id);
       if (!link || link.host || link.revoked || link.identity !== identity.nodeId) fail('denied');
       const row = bridge.assertLink(link);
@@ -866,13 +916,15 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       }
       const previous = triggerMessageId && store.getMessage(triggerMessageId);
       if (previous) {
-        if (previous.roomId !== link.projectId || previous.authorPrincipalId !== principal || previous.text !== text)
+        if (previous.roomId !== link.projectId || previous.authorPrincipalId !== principal || previous.text !== text ||
+            previous.replyTo?.messageId !== replyTo?.messageId || previous.attachments.length !== attachments.length ||
+            previous.attachments.some((file,index) => file.id !== attachments[index].id))
           throw new CrewLinkError('message/trigger-conflict');
         const task = get('assignment',link.id + ':' + previous.seq);
         if (task?.status === 'rejected') throw new CrewLinkError(task.code);
         return {message:previous,pending:Boolean(task)};
       }
-      const message = store.appendMessage({ roomId:link.projectId, messageId:triggerMessageId, text, role:employeeId ? 'assistant' : 'user',
+      const message = store.appendMessage({ roomId:link.projectId, messageId:triggerMessageId, text, attachments, replyTo, role:employeeId ? 'assistant' : 'user',
         authorPrincipalId:principal, authorLabel, audience:row.members.map(member => member.principalId),
         visibilityScope:'room_public', fileIds:[] }, actor);
       onMessage(message);
@@ -887,6 +939,7 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
       const queued = get('assignment', `${link.id}:${message.seq}`);
       if (queued?.status === 'rejected') throw new CrewLinkError(queued.code);
       const assigned = (result.assignments ?? []).find(item => item.seq === message.seq);
+      if (assigned?.pending) return { message,pending:true };
       if (assigned && !assigned.ok) throw new CrewLinkError(assigned.code ?? 'partner/denied');
       return { message, pending:!assigned, ...(assigned?.ok && { assigned }) };
     },
@@ -931,11 +984,11 @@ export function partnerRoutes({ runtime, dataDir, identity, actor, replaceIdenti
   function close() {
     if (!closing) {
       unsubscribe();
-      closing = pause().finally(() => queue).finally(() => { unregister(); db.close(); });
+      closing = pause().finally(() => queue).finally(() => { unregister(); runtime.attachments.setPartnerAccess(undefined,actor); db.close(); });
     }
     return closing;
   }
-  return { handlers,
+  return { handlers, assertAttachmentAccess:transfers.assertAttachmentAccess,
     // Enrich existing members only. Never synthesize project membership or
     // local execution rights from a profile reported by a partner.
     decorateMembers(projects, outgoing = store.listOutgoingLinks(actor)) {

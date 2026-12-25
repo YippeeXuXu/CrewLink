@@ -1202,13 +1202,13 @@ test('timeout transitions to one running job and polling never executes the comm
 test('a background receipt narrows its next audience and permission revocation stops the process',async t=>{
   const f=fixture(t,'运行项目后台检查',{project:true});
   setTier(f,'danger_full_access');
-  f.ctx.tainted=true;
+  f.ctx.usesProjectFiles=true;
   f.ctx.allowedAudience=['local-owner:owner'];
   const {jobId}=value(await f.call('run_shell',{command:'sleep 20',timeoutMs:10},'launch'));
-  const next={...f.ctx,tainted:false,allowedAudience:['local-owner:owner','local:new']};
+  const next={...f.ctx,usesProjectFiles:false,allowedAudience:['local-owner:owner','local:new']};
   const status=jobPlan(next,{jobId,action:'status'},f.services);
   status.check();
-  assert.equal(next.tainted,true);
+  assert.equal(next.usesProjectFiles,true);
   assert.deepEqual(next.allowedAudience,['local-owner:owner']);
   const other={...next,allowedAudience:['local:new']};
   assert.throws(()=>jobPlan(other,{jobId,action:'status'},f.services).check(),{code:'command/blocked'});

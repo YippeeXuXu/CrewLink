@@ -66,7 +66,7 @@ export function InfoTip({ text, label = '查看说明' }) {
     <button type="button" ref={trigger} className="info-tip-trigger" aria-label={label}
       aria-describedby={id} aria-controls={id} aria-expanded={open}
       onFocus={event => { if (event.currentTarget.matches(':focus-visible')) preview(); }}
-      onClick={toggle}>ⓘ</button>
+      onClick={toggle}>?</button>
     <span ref={popup} id={id} role="tooltip" popover="manual" className="info-tip-card"
       onPointerEnter={() => clearTimeout(timer.current)} onPointerLeave={leave}>{text}</span>
   </span>;

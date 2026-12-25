@@ -1,7 +1,7 @@
 // Model IDs may include a router namespace, a release date or a quantization suffix.
 export const REASONING_LABELS = Object.freeze({
   off: '默认（由模型决定）', none: '关闭思考', on: '开启思考',
-  minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: '最高', ultra: '超强', persistent: '持续',
+  minimal: '最低', low: '快速', medium: '均衡', high: '深度', xhigh: '极高', max: '最高', ultra: '超强', persistent: '持续',
 });
 export const REASONING_EFFORTS = Object.freeze(['default', ...Object.keys(REASONING_LABELS)]);
 const levels = ['low', 'medium', 'high'];

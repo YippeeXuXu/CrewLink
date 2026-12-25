@@ -121,7 +121,7 @@ export function jobPlan(ctx, args, services) {
     check() {
       if (action !== 'stop') job.check();
       if (job.audience) {
-        ctx.tainted = true;
+        ctx.usesProjectFiles = true;
         ctx.allowedAudience = (ctx.allowedAudience ?? []).filter(id=>job.audience.has(id));
         if (!ctx.allowedAudience.length) denied();
       }
@@ -187,7 +187,7 @@ export function runCommand({file,args,env,cwd,inputs,timeoutMs,runtime,check,aut
   signal?.throwIfAborted();
   const child = launch(file,args,{cwd,env,shell:false,detached:!windows,windowsHide:true,stdio:[(runtime.platform ?? process.platform) === 'darwin' ? 'ignore':'pipe','pipe','pipe']});
   child.stdin?.on('error',()=>{});
-  const job = {owner:owner(ctx,services), check, network:online, audience:ctx.tainted ? new Set(ctx.allowedAudience) : null, stdout, stderr, closed:closed.promise, state:'running', stop, snapshot, dispose};
+  const job = {owner:owner(ctx,services), check, network:online, audience:ctx.usesProjectFiles ? new Set(ctx.allowedAudience) : null, stdout, stderr, closed:closed.promise, state:'running', stop, snapshot, dispose};
   let timer, expiry, watch, foreground = true, ended = false, stopping = false, exitCode;
   const result = Promise.withResolvers();
   function snapshot() {

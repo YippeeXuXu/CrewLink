@@ -294,6 +294,12 @@ export class FileCommitGateway {
     return this.#readOperation(projectId,actor,rel,{authorize},async root =>
       (await readWorker(root,'read',{ relPath:rel, metadataOnly:true },{})).sha256);
   }
+  // Called with a pinned, successful group delivery receipt, never a peer path.
+  readSharedDelivery({ projectId, relPath, actor, authorize }) {
+    requireOwner(actor);
+    const rel = this.projectPath(projectId, relPath, { read:true });
+    return this.#readOperation(projectId,actor,rel,{authorize},root => readWorker(root,'read',{relPath:rel},{}));
+  }
   // Internal byte access for the document worker. Never register this method as IPC.
   readProjectBytes({ projectId, relPath, actor, ...options }) {
     assertExplicitCaller(actor); const rel = this.projectPath(projectId, relPath, { read: true });
@@ -376,7 +382,7 @@ export class FileCommitGateway {
       try {
         this.#checkAccess(projectId,actor,'sensitive_read',validateRelativeReadPath(relPath),{employeeId});
         const read=runFileIO(this.#root(projectId),'read',{relPath});
-        if (read.sha256===digest) files.push({relPath,sha256:digest,callId:operation.callId,audience:operation.audience});
+        if (read.sha256===digest) files.push({relPath,size:read.size,sha256:digest,callId:operation.callId,audience:operation.audience});
       } catch { /* An unavailable or revoked file remains unverified. */ }
     }
     return files;

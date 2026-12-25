@@ -84,7 +84,7 @@ test('U-211 · 真实 CLI 签名、加固 ASAR 与 Electron 字节码启动、�
   execFileSync(process.execPath,['--input-type=module','-e',
     "import {protect} from './scripts/protect-release.mjs';import {withRenderer} from './scripts/build-hot-update.mjs';await withRenderer(dir=>protect(process.argv[1],process.argv[2],false,dir));",app,external],{env,stdio:'pipe',timeout:90000});
   for (const name of ['LICENSE','NOTICE']) cpSync(name,join(app,name));
-  writeFileSync(join(app,'package.json'),JSON.stringify({main:'main.cjs',version:baseVersion}));
+  writeFileSync(join(app,'package.json'),JSON.stringify({main:'main.cjs',version:baseVersion,license:JSON.parse(readFileSync('package.json')).license}));
   await createPackage(app,join(resources,'app.asar'));
   verifyRelease(resources);
   symlinkSync(resolve('node_modules'),join(external,'node_modules'),'junction');

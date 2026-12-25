@@ -1,6 +1,6 @@
 import { InfoTip } from './components/InfoTip.jsx';
 import CommandJob from './components/CommandJob.jsx';
-import { openDocument, ProjectFileMenu } from './DocumentActions.jsx';
+import { fileTarget, openDocument, ProjectFileMenu } from './DocumentActions.jsx';
 import { messageFileReferences } from './message-references.js';
 import { deliveredPaths } from '../../packages/shared/delivery-reference.js';
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { invoke, isDesktop } from './api.js';
 import { CustomSelect } from './components/Select.jsx';
 import { Avatar, Icon, Modal, toolLabel as baseToolLabel, errorText } from './ui.jsx';
 import Markdown from './components/Markdown.jsx';
-import { fileSize, formatShortTime } from './presentation.js';
+import { transferNote, fileSize, formatShortTime } from './presentation.js';
 import { authorOf, highlightedParts, quoteExcerpt, roomOf } from './chat-state.js';
 import { searchPreviewText } from '../../packages/shared/search-preview.js';
 import { useDeliveryActions, messageActions, ActionCards } from './DeliveryMessage.jsx';
@@ -27,7 +27,7 @@ export function AttachmentCard({ attachment, roomId, onRemove, compact = false, 
   useEffect(() => {
     let live = true, observer;
     setUrl(''); setError('');
-    if (attachment.kind !== 'image') return;
+    if (attachment.transferStatus || attachment.kind !== 'image') return;
     const load = () => invoke('attachment:readPreview', { roomId, attachmentId: attachment.id }).then(result => {
       if (live && /^data:image\/(png|jpeg|webp|gif|bmp);base64,/i.test(result.dataUrl)) setUrl(result.dataUrl);
     }).catch(() => { if (live) setError('图片预览暂不可用'); });
@@ -41,7 +41,11 @@ export function AttachmentCard({ attachment, roomId, onRemove, compact = false, 
       observer.observe(card.current);
     }
     return () => { live = false; observer?.disconnect(); };
-  }, [attachment.id, attachment.kind, roomId, lazy]);
+  }, [attachment.id, attachment.kind, attachment.transferStatus, roomId, lazy]);
+  if (attachment.transferStatus) return <span className="message-file">
+    <Icon name={attachment.kind === 'image' ? 'image' : 'file'} size={18} />
+    <span className="attachment-info">{attachment.name}<small>{transferNote[attachment.transferStatus]}</small></span>
+  </span>;
   if (draftImage && attachment.kind==='image') {
     return <div className="draft-image" ref={card}>
       <div className="draft-image-preview">
@@ -64,12 +68,12 @@ export function AttachmentCard({ attachment, roomId, onRemove, compact = false, 
       </Modal>}
     </>;
   }
-  const note = attachment.ocrLanguageMissing ? '请在 Windows 语言设置中安装简体中文光学字符识别包' : attachment.extractionStatus === 'unavailable' && attachment.kind !== 'image'
+  const note = (attachment.ocrLanguageMissing ? '请在 Windows 语言设置中安装简体中文光学字符识别包' : attachment.extractionStatus === 'unavailable' && attachment.kind !== 'image'
     ? attachment.extractionError || '已保存原件，暂不可预览'
-    : !compact && ({unavailable:'正文未能提取', unsupported:'暂不支持读取正文', truncated:'正文已截取'})[attachment.extractionStatus];
+    : !compact && ({unavailable:'正文未能提取', unsupported:'暂不支持读取正文', truncated:'正文已截取'})[attachment.extractionStatus]);
   const content = <><span className="attachment-art">{url ? <img loading="lazy" decoding="async" src={url} alt="" /> : <Icon name="file" size={22} />}</span><span className="attachment-info"><strong title={attachment.name}>{attachment.name}</strong><small>{fileSize(attachment.size)}{note && ` · ${note}`}</small></span></>;
   return <><div ref={card} className={`attachment-card ${compact ? 'compact' : 'ui-card'}`}>
-    {url || onOpen ? <button className="attachment-open" onClick={() => url ? setOpen(true) : onOpen?.()} aria-label={`查看${attachment.name}`}>{content}</button> : <div className="attachment-open">{content}</div>}
+    {!attachment.transferStatus && (url || onOpen) ? <button className="attachment-open" onClick={() => url ? setOpen(true) : onOpen?.()} aria-label={`查看${attachment.name}`}>{content}</button> : <div className="attachment-open">{content}</div>}
     {onRemove && <button type="button" className="icon-button" aria-label={`移除附件 ${attachment.name}`} onClick={onRemove}><Icon name="close" size={14} /></button>}
     {error && <small className="attachment-error">{error}</small>}
   </div>{open && <Modal title={attachment.name} wide onClose={() => setOpen(false)}><img className="attachment-full-image" src={url} alt={attachment.name} /></Modal>}</>;
@@ -90,28 +94,19 @@ function MemoryGroup({ message, section, items }) {
     catch (failure) { setError(errorText(failure)); }
   }
   return <details onToggle={toggle}>
-    <summary>{section === 'fixed' ? '固定记忆' : '按需召回'} {items.length} 条</summary>
+    <summary>{section === 'fixed' ? '固定记忆' : '找到相关记忆'} {items.length} 条</summary>
     {!messageId ? items.map(render) : loaded ? loaded.map(render) : <small>{error || '正在读取…'}</small>}
   </details>;
 }
 
-const entryStatus = { injected: '已注入', truncated: '已截断', skipped: '已跳过', empty: '未设置' };
+const entryStatus = { injected: '已参考', truncated: '已参考部分内容', skipped: '本次未使用', empty: '未设置' };
 function ContextManifest({ entries, budget }) {
-  const reduced = entries.filter(row => row.status === 'skipped' || row.status === 'truncated').length;
-  const number = value => value?.toLocaleString('zh-CN');
   return <details className="trace-manifest">
-    <summary>本轮上下文{reduced > 0 && ' · ' + reduced + ' 项截断或跳过'}</summary>
-    {budget && <p className="trace-memory">
-      预计使用 {number(budget.estimatedTokens)} / {number(budget.contextWindow)} Token
-      <br />缩减阈值 {number(budget.check)} · 硬上限 {number(budget.hard)}
-      {budget.reduced && ' · 已缩减'}
-      {budget.toolHistoryCompacted && ' · 工具历史已压缩'}
-      {budget.overflowRetries > 0 && ' · 超限重试 ' + budget.overflowRetries + ' 次'}
-    </p>}
+    <summary>本次参考的资料</summary>
+    {(budget?.reduced || budget?.toolHistoryCompacted) && <p className="trace-memory">已自动整理前文</p>}
     {entries.map(row => <div key={row.key} className="trace-entry" data-status={row.status}>
-      <span>{row.label}{row.input === 'ocr' && ' · 图片识别'}{row.availableCount > 0 && '（' + row.count + '/' + row.availableCount + '）'}</span>
-      <span>{entryStatus[row.status]}{row.tokens > 0 && ' · ' + number(row.tokens) + ' Token'}</span>
-      {row.reason && <small>{row.reason}</small>}
+      <span>{row.label}{row.input === 'ocr' && ' · 图片识别'}</span>
+      <span>{entryStatus[row.status]}</span>
     </div>)}
   </details>;
 }
@@ -134,10 +129,10 @@ function ContextTrace({ message }) {
   const { recentCount = 0, fixedCount = 0, items = [], windowLimited, entries, window: budget } = message.contextTrace;
   return <>
     <div className="trace-step"><span>近期对话 {recentCount} 条</span>
-      {(!message.messageId || items.length === fixedCount) && <small>按需召回 {items.length - fixedCount} 条</small>}
+      {(!message.messageId || items.length === fixedCount) && <small>找到相关记忆 {items.length - fixedCount} 条</small>}
     </div>
     {entries?.length ? <ContextManifest entries={entries} budget={budget} /> :
-      windowLimited && <small className="muted">受模型窗口限制，已自动缩减近期对话。</small>}
+      windowLimited && <small className="muted">已自动整理前文。</small>}
     {!!message.contextTrace.steeringMessageIds?.length && <p className="trace-memory">本次请求已带入 {message.contextTrace.steeringMessageIds.length} 条引导</p>}
     <ToolInventory trace={message.contextTrace}/>
     <MemoryGroup message={message} section="recalled" items={items.slice(fixedCount)} />
@@ -173,7 +168,7 @@ export function TraceContent({ message: summary }) {
     return () => { live = false; };
   }, [roomId, messageId, hasProcess]);
   const message = detail ? { ...summary, ...detail } : summary;
-  return <div className="trace-content">
+  return <div className="trace-content inset-card inset-rows">
     {message.contextTrace && <ContextTrace message={message} />}
     {hasProcess && !detail && <small>{error || '正在读取…'}</small>}
     {message.thinking && <Markdown text={message.thinking} />}
@@ -271,14 +266,14 @@ export function MessageText({ text, highlighted, actions, initiallyExpanded = fa
   </>;
 }
 
-export function Message({ references, onAuthor, grouped, initiallyExpanded, message, data, external, onQuote, onJump, onPin, pinned, onEdit, onDiscuss, onRetry, onResume, onSelect, selected, onDeliveryOpen, onAction, notify, streaming = false, highlighted }) {
+export function Message({ references, onAuthor, grouped, initiallyExpanded, message, data, external, onQuote, onJump, onPin, pinned, onEdit, onDiscuss, onRetry, onResume, onSelect, onForward, downloadBlocked, selected, onDeliveryOpen, onAction, notify, streaming = false, highlighted }) {
   const [trace, setTrace] = useState(false), [point, setPoint] = useState(null), article = useRef();
   const { run } = useDeliveryActions(message, article, notify);
   const { text, cards } = messageActions(message);
   if (streaming || (!text && !message.attachments?.length && !cards.length)) return null;
   const paths = deliveredPaths(message);
   const author = authorOf(message, data), hasTrace = Boolean(message.hasProcess || message.contextTrace || message.thinking || message.process?.length || message.toolCalls?.length);
-  const selecting = selected !== undefined, canExport = Boolean(text?.trim());
+  const selecting = selected !== undefined, canExport = !downloadBlocked && Boolean(text?.trim());
   function openMenu(event) {
     if (event.target.closest('dialog')) return;
     event.preventDefault();
@@ -289,28 +284,60 @@ export function Message({ references, onAuthor, grouped, initiallyExpanded, mess
     const rect = keyboard && article.current.getBoundingClientRect();
     setPoint({ text, trigger: article.current, x: keyboard ? rect.left : event.clientX, y: keyboard ? rect.top : event.clientY });
   }
-  const identity = <><Avatar {...author} size={28} /><small>{author.name}</small></>;
-  const files = (message.attachments ?? []).filter(item=>item.kind==='file');
-  const images = (message.attachments ?? []).filter(item=>item.kind!=='file');
+  const identity = <Avatar {...author} size={32} />;
+  const attachments = (message.attachments ?? []).map(item => downloadBlocked ? {...item,transferStatus:'restricted'} : item);
+  const files = attachments.filter(item => item.kind !== 'image' || item.transferStatus);
+  const images = attachments.filter(item => item.kind === 'image' && !item.transferStatus);
   const targets = files.map(file=>({kind:'attachment',roomId:message.roomId,messageId:message.messageId,
-    attachmentId:file.id,name:file.name,...(file.versionId && {versionId:file.versionId})}));
+    attachmentId:file.id,name:file.name,size:file.size,transferStatus:file.transferStatus,...(file.versionId && {versionId:file.versionId})}));
   const matchFile = messageFileReferences(message,paths,targets,external);
   function open(target) {
+    if ((downloadBlocked && (target.attachmentId || target.relPath || target.receiptId)) || target.transferStatus) return;
     if (target.receiptId) return openDocument(target,notify);
     if (target.attachmentId || !references?.open) return onDeliveryOpen?.(target);
     return references.open(target.relPath ? {...target, messageId:message.messageId} : target);
   }
+  async function download(target) {
+    if (downloadBlocked || target.transferStatus || target.receiptId) return;
+    try {
+      const input = fileTarget(target);
+      const { versionId } = await invoke('delivery:resolve', input);
+      const result = await invoke('delivery:save', { ...input, versionId });
+      if (!result.cancelled) notify?.('文件已保存');
+    } catch (error) { notify?.(errorText(error)); }
+  }
   function attachment(target) {
-    return <span className="message-file" key={target.receiptId ?? target.relPath ?? target.attachmentId}>
+    const key = target.receiptId ?? target.relPath ?? target.attachmentId;
+    const blocked = downloadBlocked || target.transferStatus;
+    const size = target.size ?? (target.relPath && message.process?.find(step =>
+      step.result?.details?.relPath === target.relPath)?.result.details.size);
+    const note = blocked ? transferNote[downloadBlocked ? 'restricted' : target.transferStatus] : '';
+    if (target.receiptId && !blocked) return <span className="message-file" key={key}>
+      <Icon name="file" size={20} />
       <button type="button" className="message-reference" onClick={()=>open(target)}>{target.name}</button>
-      {!selecting && <ProjectFileMenu {...target} triggerContent={<Icon name="chevron" size={14} />} notify={notify} onQuote={versionId=>onQuote(message,{...target,versionId})}/>}
+      {!selecting && <ProjectFileMenu {...target} notify={notify} triggerContent={<Icon name="chevron" size={14} />} />}
+    </span>;
+    return <span className="message-file" key={key}>
+      <Icon name="file" size={20} />
+      <span className="attachment-info">
+        {blocked ? target.name : <button type="button" className="message-reference" onClick={()=>open(target)}>{target.name}</button>}
+        {(Number.isFinite(size) || note) && <small>{[fileSize(size),note].filter(Boolean).join(' · ')}</small>}
+      </span>
+      {!blocked && !selecting && <>
+        <button type="button" className="text-button" onClick={() => download(target)}>下载</button>
+        <ProjectFileMenu {...target} triggerContent={<Icon name="chevron" size={14} />} notify={notify} onQuote={versionId=>onQuote(message,{...target,versionId})}/>
+      </>}
     </span>;
   }
   function remaining(used) {
     const rest = targets.filter(target=>!used?.has(target));
     return rest.length ? <div className="message-files">{rest.map(attachment)}</div> : null;
   }
+  const receipts = message.process?.filter(step => ['crewlink_plan_team','crewlink_propose_team_setup'].includes(step.toolName) && step.result?.details?.summary);
+  const separateFiles = Boolean(text && !message.replyTo && !images.length && !receipts?.length &&
+    (files.length || paths.length || message.process?.some(step => step.fileReceipt)));
   const fileActions = {
+    separateFiles,
     open, attachment, remaining,
     match(value,start) {
       const file = matchFile(value,start);
@@ -320,13 +347,13 @@ export function Message({ references, onAuthor, grouped, initiallyExpanded, mess
     },
   };
   const copyPlain = () => run('copy', 'plain');
+  const prose = text && <MessageText text={text} highlighted={highlighted} actions={fileActions} initiallyExpanded={initiallyExpanded} />;
   const body = <>
-    {(text || message.attachments?.length > 0 || message.replyTo) && <div className="bubble">
+    {separateFiles ? prose : (text || message.attachments?.length > 0 || message.replyTo) && <div className="bubble">
       {message.replyTo && <div className="message-quote"><button className="text-button" onClick={() => onJump(message.replyTo.messageId)} title="定位引用的消息">{message.replyTo.senderName}</button><Markdown text={quoteExcerpt(message.replyTo.excerpt)} /></div>}
-      {external && message.visibilityScope === 'file_read_required' && <small className="visibility-hint">仅有资料权限的成员可见</small>}
-      {message.process?.filter(step => ['crewlink_plan_team','crewlink_propose_team_setup'].includes(step.toolName) && step.result?.details?.summary).map(step =>
+      {receipts?.map(step =>
         <p className="visibility-hint" key={step.callId}>组队回执 · {step.result.details.summary}</p>)}
-      {text && <MessageText text={text} highlighted={highlighted} actions={fileActions} initiallyExpanded={initiallyExpanded} />}
+      {prose}
       {!text && remaining()}
       {!!images.length && <div className="message-attachments">{images.map(attachment => {
         const target = {roomId:message.roomId,messageId:message.messageId,kind:'attachment',attachmentId:attachment.id};
@@ -345,7 +372,7 @@ export function Message({ references, onAuthor, grouped, initiallyExpanded, mess
     </div>)}
     <ActionCards cards={cards} onAction={onAction} notify={notify} />
     {!selecting && !author.mine && hasTrace && <div className="message-actions" role="group" aria-label="消息操作">
-      <button type="button" onClick={() => setTrace(true)}><Icon name="activity" size={13} />过程</button>
+      <button type="button" onClick={() => setTrace(true)}><Icon name="chevron" size={12} />过程</button>
     </div>}
   </>;
   return <article ref={article} tabIndex={selecting ? -1 : 0} aria-haspopup={selecting ? undefined : 'menu'} data-message-id={message.messageId}
@@ -360,9 +387,12 @@ export function Message({ references, onAuthor, grouped, initiallyExpanded, mess
     {onAuthor && author.id && !author.mine && !selecting
       ? <button type="button" className="message-author" aria-label={`查看${author.name}的资料`} onClick={() => onAuthor(author.id)}>{identity}</button>
       : <div className="message-author">{identity}</div>}
-    <div className="message-content" inert={selecting || undefined}>{body}</div>
+    <div className="message-content" inert={selecting || undefined}>
+      <small className="message-sender" title={author.name}>{author.name}</small>
+      {body}
+    </div>
     {point && !selecting && <MessageMenu point={point} close={setPoint} groups={[
-      [point.text && ['复制选中文字', () => run('selection', point.text)], ['复制', copyPlain], onQuote && ['引用', () => onQuote(message)]],
+      [point.text && ['复制选中文字', () => run('selection', point.text)], ['复制', copyPlain], onQuote && ['引用', () => onQuote(message)], onForward && ['转发', () => onForward(message.messageId)]],
       [canExport && ['复制富文本', () => run('copy', 'rich')], canExport && ['导出为 Word', () => run('export', 'docx')],
         canExport && ['导出为 PDF', () => run('export', 'pdf')]],
       [onDiscuss && ['单独讨论', () => onDiscuss([message])], onSelect && ['多选消息', () => onSelect(message.messageId)]],
@@ -673,7 +703,7 @@ export function SearchPanel({ roomId, data, rooms, initial, onClose, onJump }) {
           const entries = media.filter(item => item.attachment.kind === kind);
           return entries.length ? <section key={kind}>
             <h3>{kind === 'image' ? '图片' : '文件'}</h3>
-            <div className={kind === 'image' ? 'search-image-grid' : 'search-file-list'}>
+            <div className={kind === 'image' ? 'search-image-grid' : 'search-file-list inset-card inset-rows'}>
               {entries.map(({ attachment, result }) => <div key={JSON.stringify([result.roomId,result.messageId,attachment.id])}>
                 <AttachmentCard attachment={attachment} roomId={result.roomId} compact lazy onOpen={() => openResult(result,attachment)} />
                 <button className="text-button" onClick={() => jumpTo(result)}>{names.get(result.roomId)} · {result.senderName} · {formatShortTime(result.createdAt)} · {result.imported ? '导入记录' : '原消息'}{attachment.versionNumber && ' · 第 '+attachment.versionNumber+' 版'}</button>
@@ -682,7 +712,7 @@ export function SearchPanel({ roomId, data, rooms, initial, onClose, onJump }) {
           </section> : null;
         })}
       </div>}
-      {!browsing && results.map(result => {
+      {!browsing && results.length > 0 && <div className="inset-card inset-rows">{results.map(result => {
         const author = authorOf({ authorPrincipalId: result.senderId, authorLabel: result.senderName }, data);
         return <div className="search-result" key={result.messageId ?? result.roomId+result.snippet}><button className="text-button" onClick={() => jumpTo(result)}>
           <span className="row">
@@ -693,11 +723,11 @@ export function SearchPanel({ roomId, data, rooms, initial, onClose, onJump }) {
           {result.matchedField !== 'name' && <p>{highlightedParts(searchPreviewText(result.snippet), searchPreviewText(query.trim())).map((part, i) =>
             part.match ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>)}</p>}
           </button>
-          {result.attachments?.map(a => <button className="search-file-badge" key={a.id} onClick={() => openResult(result,a)}>
+          {result.attachments?.map(a => <button className="search-file-badge" key={a.id} disabled={Boolean(a.transferStatus)} title={transferNote[a.transferStatus]} onClick={() => openResult(result,a)}>
             <Icon name={a.kind === 'image' ? 'image' : 'file'} size={13} />{a.name}{a.versionNumber && ' · 第 '+a.versionNumber+' 版'}
           </button>)}
         </div>;
-      })}
+      })}</div>}
       {nextCursor && <button className="quiet-button search-more" disabled={busy} onClick={() => load(nextCursor)}>{busy ? '正在加载…' : '加载更多'}</button>}
     </div></aside>;
 }

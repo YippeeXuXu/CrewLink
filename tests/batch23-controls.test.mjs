@@ -81,8 +81,8 @@ test('employee and template forms retain the confirmation body wrapper without s
   }
   assert.match(module.exports.confirmation, /class="modal-body modal-content"><p>确认内容/);
   const permissions = module.exports.employee;
-  assert.match(permissions, /aria-label="权限说明"[^>]*aria-expanded="false"[^>]*>ⓘ<\/button><span[^>]*role="tooltip"[^>]*popover="manual"/);
-  assert.equal(permissions.match(/工作区内自动读写文件/g)?.length, 1);
+  assert.match(permissions, /aria-label="权限说明"[^>]*aria-describedby="([^"]+)"[^>]*aria-expanded="false"[^>]*>\?<\/button><span id="\1"[^>]*role="tooltip"[^>]*popover="manual"/);
+  assert.equal(permissions.match(/项目文件夹内自动读写文件/g)?.length, 1);
   assert.doesNotMatch(permissions, /class="project-limit"/);
 });
 

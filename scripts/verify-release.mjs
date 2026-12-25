@@ -59,7 +59,11 @@ export function verifyRelease(resources) {
     if (file.endsWith('.js.enc')) encryptedChunks++;
     const data=extractFile(archive,entry);
     if ((file==='LICENSE' || file==='NOTICE') && !data.equals(readFileSync(file))) throw Error('Invalid release '+file);
-    if (file==='package.json' && JSON.parse(data).main!=='main.cjs') throw Error('Wrong protected entry');
+    if (file==='package.json') {
+      const pkg = JSON.parse(data);
+      if (pkg.main!=='main.cjs') throw Error('Wrong protected entry');
+      if (pkg.license!=='MIT') throw Error('Invalid release license');
+    }
     if (file==='THIRD-PARTY-NOTICES.txt' && !data.equals(readFileSync(join('skills',file)))) throw Error('Invalid skill notices');
     if (file==='dist/renderer/crewlink-pcm.js' && !data.equals(readFileSync('public/crewlink-pcm.js'))) throw Error('Unexpected worklet');
     scan(file,data);

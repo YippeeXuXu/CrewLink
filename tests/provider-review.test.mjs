@@ -107,9 +107,9 @@ test('Pi provider serializes exactly one system role for chat, forked discussion
   const [chat, discussion, review, explicit] = requests;
   assert.match(chat.messages[0].content, /独特的编辑岗位/);
   assert.ok(chat.tools.some(tool => tool.function.name === 'read_skill'));
-  assert.match(discussion.messages[0].content, /独特的编辑岗位.*结构化 Markdown.*\n这是独立讨论/s);
-  for (const request of [chat, discussion]) assert.equal(request.messages[0].content.split('①②③④').length, 2);
-  assert.doesNotMatch(review.messages[0].content, /①②③④/);
+  assert.match(discussion.messages[0].content, /独特的编辑岗位.*先说结论。像跟同事说话一样.*\n这是独立讨论/s);
+  for (const request of [chat, discussion]) assert.equal(request.messages[0].content.split('群里交接只发').length, 2);
+  assert.doesNotMatch(review.messages[0].content, /群里交接只发/);
   assert.match(review.messages[0].content, /独立审批员.*matchesTask/);
   assert.equal(review.model, 'auto/reviewer-v1');
   for (const field of ['max_tokens', 'max_completion_tokens', 'thinking_token_budget']) assert.ok(!Object.hasOwn(review, field));
@@ -207,7 +207,7 @@ test('V4 defaults to three levels, while each account can declare a different or
     assert.equal(normalizeReasoningEffort('on', model), 'high');
   }
   const account = { reasoningLevelsByModel: { [id]: ['medium', 'high', 'xhigh'] } };
-  assert.deepEqual(reasoningOptionsForModel(id, account).options.map(x => x.label), ['默认（由模型决定）', '关闭思考', '中', '高', '极高']);
+  assert.deepEqual(reasoningOptionsForModel(id, account).options.map(x => x.label), ['默认（由模型决定）', '关闭思考', '均衡', '深度', '极高']);
   assert.equal(normalizeReasoningEffort('max', id, account), 'off');
   assert.equal(normalizeReasoningEffort('max', id), 'max');
 });

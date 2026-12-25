@@ -37,4 +37,4 @@
 
 这是个人独立维护的开源项目。我会根据 [GitHub Issues](https://github.com/YippeeXuXu/CrewLink/issues) 中的实际使用情况慢慢迭代，优先看数据丢失、越权、重复执行和影响日常交付的问题，不承诺即时响应或 SLA。
 
-欢迎自用、商用、Fork 和提交 PR，授权见 [Apache-2.0](../LICENSE)。最有用的反馈往往很短，写清系统与版本、你交办了什么、预期看到什么、实际停在哪一步。附上能复现问题的虚构样例即可。使用 AI Coding Agent 时，请先读[贡献指南](../CONTRIBUTING.md)、[工程约定](../AGENTS.md)和[设计系统 2.0](./DESIGN-SYSTEM.md)。
+欢迎自用、商用、Fork 和提交 PR，授权见 [MIT](../LICENSE)。最有用的反馈往往很短，写清系统与版本、你交办了什么、预期看到什么、实际停在哪一步。附上能复现问题的虚构样例即可。使用 AI Coding Agent 时，请先读[贡献指南](../CONTRIBUTING.md)、[工程约定](../AGENTS.md)和[设计系统 2.0](./DESIGN-SYSTEM.md)。

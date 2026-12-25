@@ -53,7 +53,7 @@ test('U-139 steward compares visible request tools and attempts without reading 
   assert.throws(()=>read({projectId}),{code:'auth/setup-denied'});
 });
 
-test('U-169 · 冷启动后两级内部送审可写报告和工作日记、执行本机命令，项目上限及外部三档仍有效',async t=>{
+test('U-169 · 冷启动后两级内部送审可写报告和工作日记、执行本机命令，项目上限及外部两档仍有效',async t=>{
   const dataDir=mkdtempSync(join(process.env.CREWLINK_DATA_DIR ?? tmpdir(),'delegated-files-'));
   const actor={kind:'local-owner',callerId:'owner'};
   const steps=[],requests=[];
@@ -151,11 +151,9 @@ test('U-169 · 冷启动后两级内部送审可写报告和工作日记、执�
   const principal='human:'+peer.nodeId;
   await store.setMember(projectId,principal,'member',actor);
   const send=()=>runtime.engine.startRun({employeeId:'lead',projectId,text:'请复核'},peer);
-  for (const accessLevel of ['read_only','participate']) {
-    await store.setProjectGrant(projectId,principal,{accessLevel},actor);
-    assert.throws(send,{code:'auth/employee-invocation-denied'});
-  }
-  await store.setProjectGrant(projectId,principal,{accessLevel:'coordinate'},actor);
+  await store.setProjectGrant(projectId,principal,{accessLevel:'read_only'},actor);
+  assert.throws(send,{code:'auth/employee-invocation-denied'});
+  await store.setProjectGrant(projectId,principal,{accessLevel:'participate'},actor);
   steps.push(delegate('checker','review'),{text:'审查完毕'},{text:'收到'});
   const {members}=await send().chainCompletion;
   assert.deepEqual(members.map(row=>row.employeeId),['lead','checker','lead']);

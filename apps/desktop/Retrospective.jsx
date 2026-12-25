@@ -66,7 +66,7 @@ function LoadTable({ report, data, selected, onSelect }) {
           <span><strong>{row.name}</strong><small>{row.role}</small></span></button></td>
         <td data-label="活跃项目">{row.projects}</td><td data-label="交付文件">{row.delivered}</td>
         <td data-label="引用原稿修订">{row.revised} 份</td>
-        <td data-label="用量">{row.tokens == null ? '未返回' : row.tokens.toLocaleString('zh-CN') + ' Token'}
+        <td data-label="用量">{row.tokens == null ? '未返回' : row.tokens.toLocaleString('zh-CN') + ' 字数额度'}
           <small>{row.requests} 次请求{row.unknown > 0 && ' · ' + row.unknown + ' 次未知'}{row.estimated > 0 && ' · 含估算'}</small></td>
       </tr>)}</tbody>
       <tfoot><tr><th scope="row" colSpan={2}>交付回执合计</th><td data-label="交付文件">{totals.delivered} 份</td><td data-label="引用原稿修订">{totals.revised} 份</td><td /></tr></tfoot>
@@ -103,7 +103,7 @@ export default function Retrospective({ data, openRoom, refresh }) {
       .finally(() => { if (live) setBusy(false); });
     return () => { live = false; };
   }, [version,project,role]);
-  if (!isDesktop) return <div className="page-content" id="team-panel" role="tabpanel" aria-labelledby="team-tab-load"><p className="panel-empty">请在桌面端查看员工负载和周报。</p></div>;
+  if (!isDesktop) return <div className="page-content" id="team-panel" role="tabpanel" aria-labelledby="team-tab-team"><p className="panel-empty">请在桌面端查看员工负载和周报。</p></div>;
   const reload = () => { setVersion(n => n+1); setStatus(''); };
   const filter = setter => value => { setter(value); setSelected(''); setStatus(''); };
   const jump = item => openRoom(item.projectId ? { projectId:item.projectId } : { employeeId:item.employeeId },{ messageId:item.messageId });
@@ -121,7 +121,7 @@ export default function Retrospective({ data, openRoom, refresh }) {
   const employee = report?.employees.find(row => row.id === selected);
   const include = item => !employee || employee.id === item.employeeId;
   const deliveries = report?.deliveries.filter(include) ?? [];
-  return <div className="page-content retrospective" id="team-panel" role="tabpanel" aria-labelledby="team-tab-load">
+  return <div className="page-content retrospective" id="team-panel" role="tabpanel" aria-labelledby="team-tab-team">
     <div className="retro-controls">
       <CustomSelect label="按项目筛选" value={project} onChange={filter(setProject)} disabled={busy}
         options={[{value:'',label:'全部项目及私聊'},...(report?.projects ?? []).map(row => ({value:row.id,label:row.name}))]}/>

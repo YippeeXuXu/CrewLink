@@ -23,7 +23,7 @@
 | :--- | :--- |
 | [运行时与 IPC 契约](./wave1-backend-contracts.md) | 当前接口、正式委派与回传、队列与答题、系统打开文件及退改的依赖、用量归属与迁移边界 |
 | [docs/P2P-SPIKE.md](./P2P-SPIKE.md) | 零服务器 P2P 选型实测报告（`hyperswarm` vs `@number0/iroh@1.2.0`，解释为何 M3 选型 iroh） |
-| [docs/ASSET-PROVENANCE.md](./ASSET-PROVENANCE.md) | 代码来源、开源依赖与 `Apache-2.0` 许可边界说明 |
+| [docs/ASSET-PROVENANCE.md](./ASSET-PROVENANCE.md) | 代码来源、开源依赖与 `MIT` 许可边界说明 |
 | [packages/runtime/README.md](../packages/runtime/README.md) | 运行时模块结构说明 |
 
 ---

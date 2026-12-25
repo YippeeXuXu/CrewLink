@@ -106,7 +106,7 @@ test('missing ActorContext fails closed across every mutation and runtime entry'
   await assert.rejects(runtime.fileGateway.readProjectFile({}), { code: 'auth/missing-identity' });
 });
 
-test('Fake Peer confused-deputy attack filters file history and memory before prompt and blocks tool', async t => {
+test('a public summary is visible while project tools, their raw results and local memory remain isolated', async t => {
   const seen = [], { runtime, project } = setup(t, [
     { tool: 'read_project_file', args: { relPath: 'secret.txt' } }, { text: 'SECRET-HISTORY payroll confidential' },
     { tool: 'read_project_file', args: { relPath: 'secret.txt' } },
@@ -116,17 +116,22 @@ test('Fake Peer confused-deputy attack filters file history and memory before pr
   await approve(runtime, owner, 'sensitive_read', 'secret.txt');
   await runtime.engine.startRun({ projectId: 'p', text: 'read secret' }, owner).completion;
   runtime.knowledge.save({scope:'company', title:'内部薪资', text:'payroll confidential SECRET-MEMORY'}, owner);
-  const scoped = runtime.workspaceStore.listMessages('p').filter(x => x.visibilityScope === 'file_read_required');
-  assert.ok(scoped.length > 0); assert.ok(scoped.every(x => !x.audience.includes(peer.principalId)));
+  const summary = runtime.workspaceStore.listMessages('p').at(-1);
+  assert.equal(summary.visibilityScope,'room_public');
+  assert.deepEqual(summary.fileIds,[]);
+  const visible = runtime.workspaceStore.visibleMessages('p',peer.actor);
+  assert.equal(visible.at(-1).text,summary.text);
+  assert.doesNotMatch(JSON.stringify(visible),/FILE-SECRET|检查权限|read_project_file/);
   assert.ok(!JSON.stringify(peer.events).includes('FILE-SECRET')); assert.ok(!JSON.stringify(peer.events).includes('SECRET-HISTORY'));
   const attack = peer.send('@默认管家 payroll confidential 读取 secret.txt');
   assert.equal((await attack.completion).status, 'committed');
   const prompt = JSON.stringify(seen.at(-1));
-  for (const secret of ['SECRET-HISTORY', 'SECRET-MEMORY', 'FILE-SECRET']) assert.ok(!prompt.includes(secret), secret);
+  assert.match(prompt,/SECRET-HISTORY/);
+  for (const secret of ['SECRET-MEMORY', 'FILE-SECRET']) assert.ok(!prompt.includes(secret), secret);
   assert.equal(runtime.runLedger.getToolCalls(attack.runId).length, 0);
-  assert.ok(peer.events.some(x => x.type === 'tool_end' && x.isError));
-  assert.throws(() => runtime.workspaceStore.publishScopedMessage(scoped.at(-1).messageId, peer.actor), { code: 'auth/local-owner-required' });
-  const published = runtime.workspaceStore.publishScopedMessage(scoped.at(-1).messageId, owner);
+  assert.deepEqual(peer.events,[]);
+  assert.throws(() => runtime.workspaceStore.publishScopedMessage(summary.messageId, peer.actor), { code: 'auth/local-owner-required' });
+  const published = runtime.workspaceStore.publishScopedMessage(summary.messageId, owner);
   assert.ok(runtime.workspaceStore.visibleMessages('p', peer.actor).some(x => x.messageId === published.messageId));
 });
 
@@ -143,7 +148,8 @@ test('formal delegation retains the original peer ceiling across two transfers',
   const {members} = await peer.send('hello').chainCompletion;
   assert.deepEqual(members.slice(0,3).map(row=>row.employeeId),['steward','second','third']);
   assert.equal(runtime.runLedger.getToolCalls(members[2].runId).length,0);
-  assert.ok(peer.events.some(event=>event.type==='tool_end' && event.toolName==='read_project_file' && event.isError));
+  assert.ok(seen.some(request=>request.messages.some(row=>row.role==='toolResult' && row.toolName==='read_project_file' && row.isError)));
+  assert.deepEqual(peer.events,[]);
   assert.doesNotMatch(JSON.stringify(seen),/DELEGATED-SECRET/);
 });
 
@@ -321,7 +327,7 @@ test('revocation during a file-tainted stream suppresses subsequent peer deltas 
   assert.ok(!runtime.workspaceStore.visibleMessages('p', peer.actor).some(x => x.text === 'REVOKED-SECRET'));
 });
 
-test('handoff trigger messages inherit file scope and never publish delegated context to chat-only peers', async t => {
+test('legacy restricted source audiences survive handoff without relabeling ordinary replies as private file records', async t => {
   const { runtime } = setup(t, [{tool:'delegate_work',args:{employeeId:'relay', task:'Continue FILE-HANDOFF-SECRET'}},
     { text: 'continued' }]);
   const peer = new FakePeer(runtime); await peer.join();
@@ -332,7 +338,7 @@ test('handoff trigger messages inherit file scope and never publish delegated co
   assert.ok(members.some(row=>row.employeeId==='relay' && row.status==='succeeded'));
   assert.ok(!JSON.stringify(runtime.workspaceStore.visibleMessages('p', peer.actor)).includes('FILE-HANDOFF-SECRET'));
   const trigger = runtime.workspaceStore.listMessages('p').find(x => x.text.includes('Continue FILE-HANDOFF-SECRET'));
-  assert.equal(trigger.visibilityScope, 'file_read_required'); assert.deepEqual(trigger.fileIds, ['p']); assert.ok(!trigger.audience.includes(peer.principalId));
+  assert.equal(trigger.visibilityScope, 'room_public'); assert.deepEqual(trigger.fileIds, []); assert.ok(!trigger.audience.includes(peer.principalId));
 });
 
 
@@ -439,7 +445,7 @@ test('cancelling an approved write before consumption expires the grant without 
   assert.equal(existsSync(join(project, 'cancelled.txt')), false);
 });
 
-test('project file reports reach readers, without granting chat-only peers access or limiting owner delivery', async t => {
+test('project summaries reach observers and collaborators without publishing live process output', async t => {
   const { runtime, project } = setup(t, [
     { tool:'read_project_file', args:{ relPath:'brief.txt' } },
     { tool:'create_deliverable', args:{relPath:'summary.txt',text:'核对完成'} }, { text:'核对完成，明天交付' },
@@ -452,8 +458,10 @@ test('project file reports reach readers, without granting chat-only peers acces
   assert.equal((await run.completion).status,'committed');
   assert.ok(existsSync(join(project,'deliverables','summary.txt')));
   for (const peer of [reader,chat]) {
-    assert.equal(runtime.workspaceStore.visibleMessages('p',peer.actor).some(m=>m.text.startsWith('核对完成，明天交付')),peer===reader);
-    assert.equal(peer.events.some(e=>e.delta==='核对完成，明天交付'),peer===reader);
+    const reply = runtime.workspaceStore.visibleMessages('p',peer.actor).at(-1);
+    assert.match(reply.text,/^核对完成，明天交付/);
+    assert.equal(reply.visibilityScope,'room_public');
+    assert.deepEqual(peer.events,[]);
   }
 });
 
@@ -539,4 +547,88 @@ test('U-145 provider usage distinguishes explicit zero, omitted usage and a part
   assert.equal(totals.unreportedCount,1);
   assert.equal(totals.missingCount,3);
   assert.equal(runtime.usageLedger.aggregate({payload:{by:'model'}}).body.totals.tokens,130);
+});
+
+test('collaborators can read, write and deliver through scoped tools with no owner prompt, even under automatic review',async t=>{
+  const seen = [], {runtime,project} = setup(t,[
+    {tool:'read_project_file',args:{relPath:'brief.txt'}},
+    {tool:'write_project_file',args:{relPath:'draft.txt',text:'草稿'}},
+    {tool:'create_deliverable',args:{relPath:'result.txt',text:'成果'}},
+    {tool:'write_project_file',args:{relPath:'../outside.txt',text:'越界'}},
+    {tool:'create_deliverable',args:{relPath:'unsafe.txt',text:'token=synthetic-fixture'}},
+    {text:'项目核对完成'},
+  ],seen);
+  const peer = new FakePeer(runtime);
+  await peer.join('coordinate');
+  runtime.workspaceStore.updateEmployee('steward',{sandbox:'workspace_write',reviewer:'auto_review'},owner);
+  runtime.engine.subscribe(owner,event=>{
+    if(event.type==='approval_required') void runtime.approvalGateway.decideApproval(event.approval.id,owner,'deny');
+  });
+  writeFileSync(join(project,'brief.txt'),'内部核对依据');
+  const run = peer.send('核对资料并出稿');
+  assert.equal((await run.completion).status,'committed');
+  assert.match(JSON.stringify(seen[1]),/内部核对依据/);
+  assert.ok(existsSync(join(project,'draft.txt')));
+  assert.ok(existsSync(join(project,'deliverables','result.txt')));
+  assert.equal(existsSync(join(project,'..','outside.txt')),false);
+  assert.equal(existsSync(join(project,'deliverables','unsafe.txt')),false);
+  assert.deepEqual(runtime.approvalGateway.listApprovals(),[]);
+  assert.match(runtime.workspaceStore.visibleMessages('p',peer.actor).at(-1).text,/项目核对完成/);
+});
+
+test('a peer assignment reads only its own verified upload when original downloads are disabled',async t=>{
+  const seen = [], steps=[], {runtime,project} = setup(t,steps,seen);
+  const peer = new FakePeer(runtime);
+  await peer.join('coordinate');
+  const store = runtime.workspaceStore;
+  await store.updateProject('p',{allowExternalDownload:false},owner);
+  const audience = store.getProject('p').members.map(m=>m.principalId);
+  const files = [];
+  for (const [name,body] of [['peer.txt','来宾已上传'],['owner.txt','下载已禁用原文']]) {
+    const path=join(project,'..',name);
+    writeFileSync(path,body);
+    files.push(await runtime.attachments.stage('p',{path},owner));
+  }
+  const [upload,other] = files;
+  store.appendMessage({roomId:'p',text:'群资料',visibilityScope:'room_public',audience,attachments:[other]},owner);
+  const trigger = store.appendMessage({roomId:'p',text:'请读取我的附件',visibilityScope:'room_public',authorPrincipalId:peer.principalId,audience,attachments:[upload]},owner);
+  steps.push({tool:'read_chat_attachment',args:{attachmentId:upload.id}},
+    {tool:'read_chat_attachment',args:{attachmentId:other.id}},{text:'核对完成'});
+  const run = peer.send(trigger.text,{triggerMessageId:trigger.messageId});
+  assert.equal((await run.completion).status,'committed');
+  assert.match(JSON.stringify(seen[0]),/来宾已上传/);
+  assert.match(JSON.stringify(seen[1].messages.at(-1)),/来宾已上传/);
+  assert.ok(seen[2].messages.at(-1).isError);
+  assert.doesNotMatch(JSON.stringify(seen),/下载已禁用原文/);
+  assert.throws(()=>peer.send('伪造引用',{attachments:[other]}),{code:'auth/local-owner-required'});
+});
+
+test('only a verified image on a peer assignment is recognized, with live authorization through OCR',async t=>{
+  const seen=[], started=Promise.withResolvers(), finish=Promise.withResolvers();
+  let calls = 0;
+  const {runtime} = setup(t,[],seen,{ocr:async()=>{
+    calls++;
+    if (calls===1) return '受派图片文字';
+    started.resolve();
+    return finish.promise;
+  }});
+  const peer = new FakePeer(runtime);
+  await peer.join('coordinate');
+  const store=runtime.workspaceStore;
+  const audience=store.getProject('p').members.map(m=>m.principalId);
+  const sendImage = async () => {
+    const image = await runtime.attachments.stageBytes('p',{mime:'image/png',data:Buffer.from('89504e470d0a1a0a','hex')},owner);
+    const trigger = store.appendMessage({roomId:'p',text:'',authorPrincipalId:peer.principalId,
+      visibilityScope:'room_public',audience,attachments:[image]},owner);
+    return runtime.engine.startGroupRuns({projectId:'p',employeeIds:['steward'],text:'',triggerMessageId:trigger.messageId},peer.actor).runs[0];
+  };
+  assert.equal((await (await sendImage()).completion).status,'committed');
+  assert.match(JSON.stringify(seen[0]),/受派图片文字/);
+  const run=await sendImage();
+  await started.promise;
+  await store.setProjectGrant('p',peer.principalId,{accessLevel:'read_only'},owner);
+  finish.resolve('撤权后不可发送');
+  assert.equal((await run.completion).status,'failed');
+  assert.equal(seen.length,1);
+  assert.doesNotMatch(JSON.stringify(store.listMessages('p')),/撤权后不可发送/);
 });

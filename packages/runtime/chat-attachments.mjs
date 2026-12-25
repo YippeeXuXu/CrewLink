@@ -38,6 +38,7 @@ export class ChatAttachments {
   #db; #root; #pinned; #worker; #ocr;
   #images = new AttachmentIO();
   #jobs = new Map();
+  #partnerAccess;
   #tail = Promise.resolve();
   #closed = false;
   constructor({ dataDir, docWorkerHost, ocr = recognizeImage }) {
@@ -142,11 +143,35 @@ export class ChatAttachments {
     const row = { id: attachmentId, roomId, name, kind: 'image', mime: normalizedMime, size: stored.size, sha256: stored.sha256, text: '', ocrText, ...info, extractionStatus: !beforeCommit ? 'pending' : ocrText ? 'ready' : 'unavailable', relPath: stored.relPath };
     return this.#save(row);
   }
+  // Only the authenticated partner bridge can import bytes. Neither the remote
+  // name nor its attachment ID is used to construct the room cache path.
+  async importPartner(roomId, { name, size, sha256 }, data, actor, authorize) {
+    requireOwner(actor); id(roomId);
+    if (!Buffer.isBuffer(data) || size !== data.length || size > MAX_FILE_BYTES ||
+        typeof name !== 'string' || !name || name.length > 255 || /[\\/:\x00-\x1f]/.test(name) ||
+        name === '.' || name === '..' || !/^[a-f0-9]{64}$/.test(sha256)) throw new CrewLinkError('attachment/invalid-list');
+    const attachmentId = randomUUID(), extension = extname(name).toLowerCase();
+    const roomHash = createHash('sha256').update(roomId).digest('hex');
+    const relPath = `attachments/${roomHash}/${attachmentId}${/^\.[a-z0-9]{1,12}$/.test(extension) ? extension : ''}`;
+    authorize();
+    // The no-link worker verifies SHA-256 before creating the cache entry.
+    const stored = await this.#images.run({ ...this.#rootInfo(),operation:'import',relPath,sha256 },data);
+    authorize();
+    const image = imageTypes[extension];
+    return this.#save({ id:attachmentId,roomId,name,kind:image ? 'image' : 'file',
+      mime:image ?? officeTypes[extension] ?? (textTypes.has(extension) ? 'text/plain' : 'application/octet-stream'),
+      size,sha256,relPath:stored.relPath,partner:true,text:'',ocrText:'',
+      extractionStatus:image ? 'pending' : 'unavailable' });
+  }
+  async partnerBytes(roomId, attachmentId, actor) {
+    requireOwner(actor);
+    return this.#verifiedData(this.#stored(roomId,attachmentId));
+  }
   #save(row) {
     this.#db.prepare('INSERT INTO attachments VALUES(?,?,?)').run(row.id, row.roomId, JSON.stringify(row));
     return this.#public(row);
   }
-  #public({ relPath, composer, ...row }) { return row; }
+  #public({ relPath, composer, partner, ...row }) { return row; }
   // This bit is assigned only by stageMarkdown, never from a file name,
   // renderer-supplied MIME type, draft or forwarded copy.
   composerText(roomId, attachmentId, actor) {
@@ -259,10 +284,18 @@ export class ChatAttachments {
       },
     };
   }
+  setPartnerAccess(check,actor) {
+    requireOwner(actor);
+    this.#partnerAccess = check;
+  }
   #stored(roomId, attachmentId) {
     const result = this.#db.prepare('SELECT data FROM attachments WHERE id=? AND room_id=?').get(id(attachmentId), id(roomId));
     if (!result) throw new CrewLinkError('attachment/not-found');
-    return JSON.parse(result.data);
+    const row = JSON.parse(result.data);
+    const shared = !row.relPath.startsWith('attachments/'+createHash('sha256').update(roomId).digest('hex')+'/');
+    if ((row.partner || (shared && this.#partnerAccess)) && !this.#partnerAccess?.(roomId,attachmentId,shared))
+      throw new CrewLinkError('auth/file-access-denied');
+    return row;
   }
   async #extract(data, row) {
     try { return await this.#ocr(data); }
@@ -280,13 +313,26 @@ export class ChatAttachments {
   // share the same job without retaining an unbounded queue of image buffers.
   async recognize(roomId, attachmentId, actor) {
     requireOwner(actor);
+    return this.#recognize(roomId, attachmentId);
+  }
+  async recognizePartner(roomId, attachmentId, authorize) {
+    authorize();
+    const result = await this.#recognize(roomId, attachmentId, authorize);
+    authorize();
+    return result;
+  }
+  async #recognize(roomId, attachmentId, authorize) {
     const stored = this.#stored(roomId, attachmentId);
     if (stored.kind !== 'image' || stored.extractionStatus !== 'pending') return this.#public(stored);
     const key = JSON.stringify([roomId,attachmentId]);
     if (this.#jobs.has(key)) return this.#jobs.get(key);
     const job = this.#tail.then(async () => {
       if (this.#closed) throw new CrewLinkError('runtime/closed');
-      stored.ocrText = await this.#extract(await this.#verifiedData(stored),stored);
+      authorize?.();
+      const bytes = await this.#verifiedData(stored);
+      authorize?.();
+      stored.ocrText = await this.#extract(bytes,stored);
+      authorize?.();
       stored.extractionStatus = stored.ocrText ? 'ready' : 'unavailable';
       if (!this.#closed) this.#db.prepare('UPDATE attachments SET data=? WHERE id=? AND room_id=?')
         .run(JSON.stringify(stored), attachmentId, roomId);
@@ -296,11 +342,11 @@ export class ChatAttachments {
     this.#tail = job.then(() => {}, () => {});
     return job;
   }
-  shareToRoom(sourceRoomId, targetRoomId, attachmentId, actor) {
+  shareToRoom(sourceRoomId, targetRoomId, attachmentId, actor, targetId = attachmentId) {
     requireOwner(actor); id(targetRoomId);
     const source = this.#stored(sourceRoomId, attachmentId);
-    const row = { ...source, roomId: targetRoomId, composer:false };
-    this.#db.prepare('INSERT OR IGNORE INTO attachments VALUES(?,?,?)').run(attachmentId, targetRoomId, JSON.stringify(row));
+    const row = { ...source, id:id(targetId), roomId:targetRoomId, composer:false };
+    this.#db.prepare('INSERT OR IGNORE INTO attachments VALUES(?,?,?)').run(targetId, targetRoomId, JSON.stringify(row));
   }
   async stageFiles(roomId, paths, actor, limit = CHAT_LIMITS.attachments) {
     requireOwner(actor); id(roomId);

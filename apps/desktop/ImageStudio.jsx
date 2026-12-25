@@ -9,7 +9,7 @@ const problems = {
   account:'图片服务或所选模型不可用。请在设置中检查服务地址、密钥和模型列表。',
   room:'会话已变更。图片创作仅限本方员工私聊和内部项目群。',
   service:'服务未返回结果。请检查模型是否支持当前功能，重试前请先核对服务用量。',
-  format:'可选 PNG、JPEG 或 WebP。转换后的静态 PNG 和服务返回的图片须在 8 MiB、4096 × 4096 像素以内。',
+  format:'可选 PNG、JPEG 或 WebP。转换后的静态 PNG 和服务返回的图片须在 8 MB、4096 × 4096 像素以内。',
   exists:'这个名称已被使用。请换一个新文件名，原文件已保留。',
   cancelled:'已停止等待，图片服务仍可能计费。描述和参考图已保留。',
   save:'无法保存，请换一个位置并保留 .png 扩展名。',
@@ -132,8 +132,8 @@ export default function ImageStudio({roomId,accounts=[],onClose,onAttach,canAtta
       <section className="image-studio-form">
         <div inert={busy}><Field label="图片模型" hint={account
           ? `将把${reference?'描述和这张参考图':'描述'}发送给「${account.label}」的 ${new URL(account.baseUrl).host}。请确认模型支持${reference?'基于参考图修改':'生成图片'}。服务可能计费，停止等待后不会自动重试。`
-          : '在「设置 → 模型与引擎」配置兼容图片接口的服务，并添加图片模型。'}><GroupedModelSelect value={model} accounts={providers} onChange={setModel} label="图片模型"/></Field></div>
-        {!providers.length && <p role="status" className="muted">暂无可用服务，请在「模型与引擎」添加图片模型。</p>}
+          : '在「设置 → 模型与用量」配置兼容图片接口的服务，并添加图片模型。'}><GroupedModelSelect value={model} accounts={providers} onChange={setModel} label="图片模型"/></Field></div>
+        {!providers.length && <p role="status" className="muted">暂无可用服务，请在「模型与用量」添加图片模型。</p>}
         <Field label="图片描述"><textarea rows={6} value={prompt} disabled={busy} placeholder="例如，画一张招聘海报背景，右侧留出职位说明的位置" onChange={e=>{setPrompt(e.target.value);remember(roomId,e.target.value);}}/></Field>
         <input type="file" hidden ref={picker} accept="image/png,image/jpeg,image/webp" onChange={chooseFile} aria-label="参考图片文件"/>
         {reference ? <div className="image-studio-reference">

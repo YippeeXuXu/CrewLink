@@ -60,7 +60,7 @@ export function TeamBatchForm({ data, employees, onClose, onApply }) {
       permissionPreset(limitEmployeePolicy(PERMISSION_PRESETS[appliedPreset], project)) !== appliedPreset));
   const summary = [
     model && (model.modelId ? friendlyModelName(model.modelId) + ' · ' + account?.label : '跟随全局默认模型'),
-    reasoningEffort && '思考强度 ' + efforts.find(row => row.value === reasoningEffort)?.label,
+    reasoningEffort && '回答深度 ' + efforts.find(row => row.value === reasoningEffort)?.label,
     permissionLabels[appliedPreset],
   ].filter(Boolean);
   function changePreset(next) {
@@ -72,26 +72,28 @@ export function TeamBatchForm({ data, employees, onClose, onApply }) {
   return <Modal title={`批量配置 · ${employees.length} 人`} onClose={onClose}>
     <Form label="应用变更" disabled={!employees.length || !summary.length || awaitingFull} onCancel={onClose}
       submit={() => { if (!awaitingFull) return onApply({ employeeIds: employees.map(row => row.id), patch }); }}>
-      <section className="employee-config">
+      <section className="employee-config inset-card inset-rows">
         <Field label="模型选择"><GroupedModelSelect accounts={data.providerAccounts} value={model} inherit allowUnchanged
           onChange={next => { setModel(next); if (!sharedEfforts(employees, next, data).some(row => row.value === reasoningEffort)) setEffort(''); }} /></Field>
         <div className="form-grid">
-          <Field label="思考强度"><CustomSelect value={reasoningEffort} options={efforts} onChange={setEffort} /></Field>
+          <Field label="回答深度"><CustomSelect value={reasoningEffort} options={efforts} onChange={setEffort} /></Field>
           <Field label="员工权限"><CustomSelect value={preset} options={[keep, ...Object.entries(permissionLabels).map(([value, label]) => ({ value, label }))]} onChange={changePreset} /></Field>
         </div>
       </section>
       <section className="team-batch-preview" aria-label="变更预览" aria-live="polite">
         <strong>变更预览</strong>
-        <p>{employees.map(row => row.name).join('、')}</p>
-        {summary.length > 0 && <p>{summary.join(' · ')}</p>}
-        {preset === 'danger_full_access' && (confirmFull
-          ? <p>应用后，这些员工可直接读写本机文件、运行任意程序和联网，无需逐次确认。</p>
-          : <div className="permission-confirm" role="group" aria-label="确认完全访问">
-            <span role="status">{`确定让这 ${employees.length} 位员工无需逐次确认即可读写本机文件、运行任意程序和联网？`}</span>
-            <button type="button" className="secondary-button" onClick={() => setConfirmFull(true)}>确认允许</button>
-            <button type="button" className="quiet-button" onClick={() => changePreset(previousPreset)}>取消</button>
-          </div>)}
-        {limits.length > 0 && <p>{limits.length} 个项目仍按权限上限执行</p>}
+        <div className="inset-card inset-body">
+          <p>{employees.map(row => row.name).join('、')}</p>
+          {summary.length > 0 && <p>{summary.join(' · ')}</p>}
+          {preset === 'danger_full_access' && (confirmFull
+            ? <p>应用后，这些员工可直接读写本机文件、运行任意程序和联网，无需逐次确认。</p>
+            : <div className="permission-confirm" role="group" aria-label="确认完全访问">
+              <span role="status">{`确定让这 ${employees.length} 位员工无需逐次确认即可读写本机文件、运行任意程序和联网？`}</span>
+              <button type="button" className="secondary-button" onClick={() => setConfirmFull(true)}>确认允许</button>
+              <button type="button" className="quiet-button" onClick={() => changePreset(previousPreset)}>取消</button>
+            </div>)}
+          {limits.length > 0 && <p>{limits.length} 个项目仍按权限上限执行</p>}
+        </div>
       </section>
     </Form>
   </Modal>;

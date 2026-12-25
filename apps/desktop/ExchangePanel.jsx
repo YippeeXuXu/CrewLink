@@ -8,7 +8,7 @@ import { Modal, errorText } from './ui.jsx';
 const names = { employee: '员工模板包', skill: '技能包', team: '团队组合包' };
 const errors = {
   'exchange/invalid': '分享包的格式、版本或内容不符合要求，请选用完整的分享包。',
-  'exchange/too-large': '单个分享包超过 512 KiB，请检查文件或单项内容。',
+  'exchange/too-large': '单个分享包超过 512 KB，请检查文件或单项内容。',
   'exchange/sensitive': '发现疑似私人信息、本机路径、凭据或管理指令。请检查所选内容，清理后再试。',
   'exchange/file': '无法读写分享包，请选择可访问的本地 .crewlink-pack 文件。',
   'exchange/exists': '文件已存在。请重新审阅，保存时换一个文件名。',
@@ -37,12 +37,12 @@ export function ExchangeReview({ review, busy, decide }) {
             {pack.skills.length > 0 && <p>新技能默认关闭 <InfoTip label="技能导入权限" text="在技能设置中启用后，所有本方员工都可以读取。" /></p>}
           </>}
       </div>
-      {['templates', 'skills'].map(group => pack[group].map((item, index) => <article key={group + index}>
+      <div className="inset-card inset-rows">{['templates', 'skills'].map(group => pack[group].map((item, index) => <article key={group + index}>
         <h4>{group === 'templates' ? '岗位' : '技能'} · {item.name}</h4>
         {originalNames[group][index] !== item.name && <p className="muted">原名「{originalNames[group][index]}」已占用，新建副本。</p>}
         <p>{item.role ?? item.description}</p>
         <pre>{item.prompt ?? item.body}</pre>
-      </article>))}
+      </article>))}</div>
       <div className="row"><label className="exchange-ack"><input type="checkbox" checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} />
         <span>{exporting ? '我已核对全部文字，确认可以分享' : '我已审阅全部内容和权限'}</span></label>
         <InfoTip label="分享包审阅说明" text={exporting ? '仅导出上方文字。请核对姓名、客户资料和内部信息。' : '请核对是否有绕过授权、读取私人资料或对外发送的指令。'} />
@@ -55,7 +55,7 @@ export function ExchangeReview({ review, busy, decide }) {
   </Modal>;
 }
 
-export default function ExchangePanel({ data, refresh }) {
+export default function ExchangePanel({ pageActions = actions => actions, data, refresh }) {
   const [samples, setSamples] = useState([]), [review, setReview] = useState(null);
   const [templateKeys, setTemplates] = useState([]), [skillIds, setSkills] = useState([]);
   const [busy, setBusy] = useState(false), [dragging, setDragging] = useState(false);
@@ -104,8 +104,8 @@ export default function ExchangePanel({ data, refresh }) {
   return <div className="general-settings compact-settings exchange-panel">
     <SettingsMetrics items={[[ '可导出岗位', templates.length ], [ '可导出技能', skills.length ], [ '已选', count ]]} />
     <section className="settings-group">
-      <h4>导入分享包 <InfoTip label="导入分享包说明" text="拖入或选择 .crewlink-pack 文件（最大 512 KiB），审阅内容和权限后再导入。" /></h4>
-      <div className="settings-group-body exchange-drop" data-dragging={dragging} onDragOver={event => {
+      <h4>导入分享包 <InfoTip label="导入分享包说明" text="拖入或选择 .crewlink-pack 文件（最大 512 KB），审阅内容和权限后再导入。" /></h4>
+      <div className="inset-card inset-rows exchange-drop" data-dragging={dragging} onDragOver={event => {
           event.preventDefault(); event.stopPropagation(); setDragging(true);
         }} onDragLeave={() => setDragging(false)} onDrop={event => {
           event.preventDefault(); event.stopPropagation(); setDragging(false);
@@ -120,22 +120,20 @@ export default function ExchangePanel({ data, refresh }) {
     <p className="status-message" role="status">{status}</p>
     {samples.length > 0 && <section className="settings-group">
       <h4>离线示例库</h4>
-      <div className="settings-group-body">{samples.map(sample => <div key={sample.id} className="setting-row">
+      <div className="inset-card inset-rows">{samples.map(sample => <div key={sample.id} className="setting-row">
         <span>{sample.title} <InfoTip label={sample.title + '说明'} text={sample.detail} /></span>
         <button type="button" className="secondary-button" aria-label={'审阅' + sample.title} disabled={busy} onClick={() => prepare('exchange:preview', { sample: sample.id })}>审阅</button>
       </div>)}</div>
     </section>}
     <section className="settings-group">
-      <h4>导出本地分享包 <InfoTip label="导出本地分享包说明" text="只导出所选文字，不含管理功能。岗位模板与技能需分别选择。超过 512 KiB 时将自动分包，审阅后再保存。" /></h4>
-      <div className="settings-group-body">
+      <h4>导出本地分享包 <InfoTip label="导出本地分享包说明" text="只导出所选文字，不含管理功能。岗位模板与技能需分别选择。超过 512 KB 时将自动分包，审阅后再保存。" /></h4>
+      <div className="inset-card inset-rows">
         <div className="setting-row"><span>岗位模板</span><MultiSelect label="选择岗位模板" disabled={busy} value={templateKeys} onChange={setTemplates}
           options={templates.map(row => ({ value: row.key, label: row.name }))} /></div>
         <div className="setting-row"><span>技能</span><MultiSelect label="选择技能" disabled={busy} value={skillIds} onChange={setSkills}
           options={skills.map(row => ({ value: row.id, label: row.name }))} /></div>
-        <div className="setting-row">
-          <small>岗位 {templateKeys.length} · 技能 {skillIds.length}</small>
-          <button type="button" className="primary-button" disabled={busy || !count} onClick={() => prepare('exchange:export', { templateKeys, skillIds })}>审阅并导出</button>
-        </div>
+        <div className="setting-row"><small>岗位 {templateKeys.length} · 技能 {skillIds.length}</small></div>
+        {pageActions(<button type="button" className="primary-button" disabled={busy || !count} onClick={() => prepare('exchange:export', { templateKeys, skillIds })}>审阅并导出</button>)}
       </div>
     </section>
     {review && <ExchangeReview review={review} busy={busy} decide={decide} />}

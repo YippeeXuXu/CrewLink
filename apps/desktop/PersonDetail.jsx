@@ -26,7 +26,7 @@ function TemplateBinding({ employee, templates, mutate }) {
     <div className="row spread"><h3>{source && !employee.templateKey ? '同岗位模板' : '来源模板'}</h3>
       {source && <button type="button" className="text-button" disabled={saving} onClick={unbind}>{saving ? '正在解除…' : '解除模板绑定'}</button>}
     </div>
-    <p className="muted" role="status">{source || '未绑定'}</p>
+    <p className="muted inset-card inset-body" role="status">{source || '未绑定'}</p>
     {error && <p className="error" role="alert">{error}</p>}
   </div>;
 }
@@ -57,11 +57,13 @@ export default function PersonDetail({ toolRecord, project, backToGroup, employe
     {employee ? <>
       <section className="detail-card">
         <div className="row spread"><h3>工作配置</h3>{model.ready && <button className="text-button" onClick={adjust}>去调整</button>}</div>
-        {model.ready ? <dl className="person-model-rows">
-          <div><dt>模型</dt><dd title={model.modelId}>{friendlyModelName(model.modelId)} · {model.account.label}</dd></div>
-          <div><dt>思考强度</dt><dd>{effortLabel(employee, data, model)}</dd></div>
-        </dl> : <button className="text-button model-alert" onClick={adjust}><i />未配置模型 · 去配置 →</button>}
-        <ToolInventory trace={toolRecord?.trace} caption={toolRecord?.live?'当前工作':'最近可见回复'}/>
+        <div className="inset-card inset-rows">
+          {model.ready ? <dl className="person-model-rows inset-rows">
+            <div><dt>模型</dt><dd title={model.modelId}>{friendlyModelName(model.modelId)} · {model.account.label}</dd></div>
+            <div><dt>回答深度</dt><dd>{effortLabel(employee, data, model)}</dd></div>
+          </dl> : <button className="text-button model-alert" onClick={adjust}><i />未配置模型 · 去配置 →</button>}
+          <ToolInventory trace={toolRecord?.trace} caption={toolRecord?.live?'当前工作':'最近可见回复'}/>
+        </div>
         <TemplateBinding employee={employee} templates={data.employeeTemplates ?? []} mutate={mutate} />
         <SkillWarnings warnings={employee.skillWarnings} />
       </section>
@@ -71,7 +73,7 @@ export default function PersonDetail({ toolRecord, project, backToGroup, employe
         <div className="row spread persona-heading-row"><h3>角色职责</h3>
           <button className="text-button persona-expand" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '展开全文'}</button>
         </div>
-        <p className={`persona-summary ${expanded ? '' : 'is-clamped'}`}>{persona}</p>
+        <div className="inset-card inset-body"><p className={`persona-summary ${expanded ? '' : 'is-clamped'}`}>{persona}</p></div>
       </section>}
       </> : <footer className="detail-actions"><button className="secondary-button full danger-text" disabled={peer.status !== 'active'} onClick={leave}>退出私聊</button></footer>}
   </aside>;

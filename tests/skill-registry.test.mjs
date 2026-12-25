@@ -263,7 +263,7 @@ test('setup status exposes sanitized templates and create_employee inherits temp
   const status = tools.execute('crewlink_get_setup_status', {}, context);
   assert.ok(Array.isArray(status.templates) && status.templates.length >= 5);
   const designerTpl = status.templates.find(item => item.key === 'product-designer');
-  assert.deepEqual(designerTpl, { key: 'product-designer', name: '产品设计师', role: '产品设计', summary: designerTpl.summary, modelTier: 'reasoning', sandbox:'workspace_write', approval:'on_request', reviewer:'user', reasoningEffort: 'off' });
+  assert.deepEqual(designerTpl, { key: 'product-designer', name: '产品与流程设计', role: '产品设计', summary: designerTpl.summary, modelTier: 'reasoning', sandbox:'workspace_write', approval:'on_request', reviewer:'user', reasoningEffort: 'off' });
   assert.equal(Object.hasOwn(designerTpl, 'providerAccountId'), false);
 
   const created = await tools.execute('crewlink_create_employee', { name: 'Mia', templateKey: 'product-designer', persona: '擅长 B2B 桌面软件' }, context);

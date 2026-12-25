@@ -37,8 +37,8 @@ test('U-210 · preview and member management show the complete remote roster, fi
   assert.doesNotMatch(preview, /前员工|checked=""/);
   assert.match(ui.preview({invite:{...link,shareHistory:true}, employees:staff, selected:['tutor']}), /历史消息 · 全部.*已选 1 位.*checked=""/s);
   const group = ui.workbench({project, employees:staff, userProfile:{displayName:'我'}});
-  assert.match(group, /成员 <span class="muted">9<.*朝阳.*发起人.*对方员工·可安排.*学员5.*外部伙伴.*本方员工.*移出学员0.*退出群聊/s);
-  assert.doesNotMatch(group, /项目设置|打开本机目录|邀请伙伴加入|协作权限|默认管家|移出学员[1-5]/);
+  assert.match(group, /成员 <span class="muted">9<.*朝阳.*发起人.*学员5.*外部伙伴.*移出学员0.*退出群聊/s);
+  assert.doesNotMatch(group, /项目设置|打开本机目录|邀请外部同事|对方员工·可安排|协作权限|默认管家|移出学员[1-5]/);
   assert.equal((group.match(/class="member-row project-member-row"/g) ?? []).length, 9);
   assert.match(ui.invitation({project}), /role="combobox"[^>]*aria-label="共享历史消息"[^>]*><span>不共享<\/span>/);
   assert.doesNotMatch(ui.invitation({project}), /<select\b|role="switch"/);
@@ -63,20 +63,24 @@ test('U-210 · host workbench lists live partners, their employees and grants wi
     employees:staff, outgoingLinks:[{projectId:project.id, status:'active', joinedPeersJson:[
       {principalId:'human:removed',label:'已退出'}, {principalId:'human:one',label:'旧昵称'}]}]});
   assert.match(group, /本方成员 <span class="muted">2<.*外部成员 <span class="muted">4</s);
-  assert.match(group, /小熊<small>在线 · 可读可发言、可安排<.*外部伙伴.*小米<small>离线 · 只读<.*外部伙伴/s);
-  assert.match(group, /编辑甲<small>来自 小米<.*外部员工.*编辑乙<small>来自 小熊<.*外部员工/s);
+  assert.match(group, /小熊<.*小米</s);
+  assert.match(group, /编辑甲<small>来自 小米<.*编辑乙<small>来自 小熊</s);
   assert.doesNotMatch(group, /已退出|旧昵称|查看编辑[甲乙]的资料|编辑[甲乙]的(项目角色|协作权限)|移出编辑/);
-  assert.equal((group.match(/的协作权限"/g) ?? []).length, 2);
+  assert.doesNotMatch(group,/的协作权限|在线 ·|离线 ·|协同成员|只读观察者/);
+  const settings = ui.workbench({initialTab:'群设置',project:{...project,joinedLinkId:null,members,grants}, employees:staff});
+  assert.equal((settings.match(/的协作权限"/g) ?? []).length, 2);
+  assert.match(settings,/禁止外部下载.*小熊.*协同成员.*小米.*只读观察者/s);
+  assert.doesNotMatch(settings,/编辑[甲乙]的协作权限/);
   const localPreview = ui.workbench({initialTab:'成员与联结', employees:staff,
     project:{...project, joinedLinkId:null, members:[members[0], {principalId:'human:one'}, {principalId:'peer:one:tutor'}], grants},
     outgoingLinks:[{projectId:project.id, status:'active', joinedPeersJson:[
       {principalId:'human:one', label:'本机伙伴', joinedLinkId:'preview', employees:[{principalId:'peer:one:tutor', name:'编辑丙'}]}]}]});
-  assert.match(localPreview, /本机伙伴<small>本机预览 · 可读可发言、可安排<.*编辑丙<small>来自 本机伙伴</s);
+  assert.match(localPreview, /本机伙伴<.*编辑丙<small>来自 本机伙伴</s);
   assert.doesNotMatch(localPreview, /在线 ·|编辑丙的协作权限/);
 });
 
 test('U-210 · mention choices preserve full identities, disambiguate names and restrict callable targets to the live grant', () => {
-  for (const [accessLevel, n] of [['coordinate',6],['participate',1],['read_only',0]]) {
+  for (const [accessLevel, n] of [['coordinate',6],['participate',6],['chat_only',6],['read_only',0]]) {
     const list = joinedMembers(project, {...link, accessLevel}, staff, {displayName:'我'});
     assert.equal(list.length,9);
     assert.equal(list.filter(p => p.callable).length,n);

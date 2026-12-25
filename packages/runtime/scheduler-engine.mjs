@@ -62,13 +62,12 @@ export class SchedulerEngine {
         (project && !store.visibleMessages(roomId,actor,reply.messageId).length))) return interrupted;
     const verified=project ? files.verifiedDeliveries({projectId:roomId,actor,runId,employeeId,calls:ledger.getToolCalls(runId)}) : [];
     if (!reply && verified.length && ['interrupted','outcome_unknown'].includes(run.status)) {
-      const audience=source.audience.filter(principal=>verified.every(file=>file.audience.includes(principal))
-        && store.capabilities(roomId,principal).fileGrant!=='chat_only');
+      const audience=source.audience.filter(principal=>store.capabilities(roomId,principal).roomIds.includes(roomId));
       if (!audience.includes(owner)) return interrupted;
-      const process=verified.map(({callId,relPath,sha256})=>({callId,toolName:'create_deliverable',
-        outcome:'succeeded',result:{details:{relPath,sha256,status:'committed'}}}));
+      const process=verified.map(({callId,relPath,sha256,size})=>({callId,toolName:'create_deliverable',
+        outcome:'succeeded',result:{details:{relPath,sha256,size,status:'committed'}}}));
       reply=store.appendMessage({roomId,runId,messageId:'recovered-'+runId,role:'assistant',authorLabel:member.employeeName,
-        originMessageId:source.messageId,visibilityScope:'file_read_required',audience,fileIds:[roomId],process,
+        originMessageId:source.messageId,visibilityScope:'room_public',audience,fileIds:[],process,
         text:'已核实以下文件已保存。上次运行中断，后续处理尚未确认。\n'+verified.map(file=>'`'+file.relPath+'`').join('\n')},
         {kind:'local-employee',callerId:'runtime',employeeId});
     }

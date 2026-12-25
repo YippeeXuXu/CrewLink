@@ -126,6 +126,29 @@ export async function openTransport({ identity, privateKey, loopback, relay, acc
     }));
     return connection;
   };
+  // Keep ordered control/message exchanges, but let a slow cache read or
+  // file stream finish independently. No unbounded stream fan-out per peer.
+  async function serveRequests(connection, handle, budget, reverse = false) {
+    const signal = disconnectSignals.get(connection).signal;
+    let sendingFile = false;
+    while (!stopped && !connection.closeReason()) {
+      const next = connection.acceptBi();
+      const stream = await (reverse ? next : deadline(next,45000,signal));
+      const body = await deadline(read(stream.recv,budget),15000,signal);
+      if (body.file && sendingFile) {
+        await deadline(write(stream.send,{retry:true}),15000,signal);
+        continue;
+      }
+      const reply = async () => write(stream.send,await handle(body),budget);
+      if (!body.file) {
+        await deadline(reply(),45000,signal);
+        continue;
+      }
+      sendingFile = true;
+      trackTask(deadline(reply(),45000,signal).catch(() => disconnect(connection))
+        .finally(() => { sendingFile = false; }));
+    }
+  }
   async function serve(connection) {
     const peer = remote(connection);
     const signal = disconnectSignals.get(connection).signal;
@@ -146,9 +169,7 @@ export async function openTransport({ identity, privateKey, loopback, relay, acc
       });
     };
     await deadline(handshake(), 15000, signal);
-    while (!stopped && !connection.closeReason()) {
-      await deadline(respond(connection, body => exchange(connection, link.id, body), exchangeBytes), 45000, signal);
-    }
+    await serveRequests(connection,body => exchange(connection, link.id, body),exchangeBytes);
   }
   async function listen() {
     while (!stopped) {
@@ -206,7 +227,7 @@ export async function openTransport({ identity, privateKey, loopback, relay, acc
     if (!address.relayUrl() && !address.directAddresses().length) denied();
     return iroh.EndpointTicket.fromAddr(address).toString();
   }
-  async function connect({ ticket, nodeId, inviteId, details, onRemoved }) {
+  async function connect({ ticket, nodeId, inviteId, details, onRemoved, onFile }) {
     if (stopped) denied();
     const address = iroh.EndpointTicket.fromString(ticket).endpointAddr();
     if (loopback && (!address.directAddresses().length || address.directAddresses().some(a => !a.startsWith('127.0.0.1:')))) denied();
@@ -225,11 +246,12 @@ export async function openTransport({ identity, privateKey, loopback, relay, acc
       const welcome = await request(connection, { ...details, removalNotice:Boolean(onRemoved), signature: proof('guest', transcript, privateKey) });
       // An authenticated host may shut down immediately after revocation.
       // Receive its notice on the reverse stream before the next guest poll.
-      if (onRemoved && !welcome.removed) trackTask(respond(connection, async body => {
+      if (onRemoved && !welcome.removed) trackTask(serveRequests(connection,async body => {
+        if (body.file && onFile && welcome.fileTransfer === 1) return onFile(connection,body.file);
         if (stopped || body.removed !== true) denied();
         await onRemoved(connection);
         return { received:true };
-      }));
+      },limit,true).catch(() => disconnect(connection)));
       return { connection, welcome };
     } catch (error) {
       if (connection) disconnect(connection);

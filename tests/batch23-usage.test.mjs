@@ -13,7 +13,7 @@ test('usage renders proportional labelled bars, including small positive usage, 
   const html=await renderUsage([{employeeId:'a',name:'阿桉',totalTokens:200,sharePct:80},{employeeId:'b',name:'小白',totalTokens:50,sharePct:20}]);
   assert.match(html,/<details class="settings-disclosure usage-details"><summary><strong>员工用量明细 · 2 项<\/strong><\/summary>/);
   assert.doesNotMatch(html,/heatmap-scroll|usage-bar-scroll/);
-  assert.match(html,/Token 用量柱状图/);assert.match(html,/class="usage-bar"/);assert.match(html,/--bar-height:100%/);assert.match(html,/--bar-height:25%/);assert.doesNotMatch(html,/usage-treemap/);
+  assert.match(html,/字数额度 用量柱状图/);assert.match(html,/class="usage-bar"/);assert.match(html,/--bar-height:100%/);assert.match(html,/--bar-height:25%/);assert.doesNotMatch(html,/usage-treemap/);
 });
 test('U-193 · 日期行与热力图共用按周自适应的列宽和间距，热格保持方形，开关居中',async()=>{
  const css=await readFile(new URL('../apps/desktop/styles.css',import.meta.url),'utf8');
@@ -55,7 +55,7 @@ test('U-145 counts each model attempt once with distinct missing, partial and ge
     const html=await renderUsage(rows);
     assert.match(html,/1 次部分缺失/);
     assert.match(html,/1 次未报告/);
-    assert.match(html,/>0 Token</);
+    assert.match(html,/>0 字数额度</);
     assert.match(html,/>未报告</);
   } finally {ledger.close();}
 });

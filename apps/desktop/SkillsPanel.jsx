@@ -10,6 +10,36 @@ const initialContent = '---\nname: 新技能\ndescription: 描述这个技能能
 
 const filters = { all:'全部', enabled:'已启用', builtin:'内置', synced:'本机同步', custom:'自定义' };
 
+// Examples are display copy only. Never inject them into skill content.
+const skillExamples = {
+  'crewlink-setup':'帮我检查为什么新员工收不到消息',
+  'company-steward':'组一个三人小组筹备发布会',
+  'biz-objection':'客户觉得贵，帮我拟一段回复',
+  'cs-escalation':'把这次故障整理给技术同事',
+  'cs-triage':'按紧急程度排一下今天的工单',
+  'cs-value-review':'看看哪些客户需要优先回访',
+  'diagram-design':'把报销审批步骤画成流程图',
+  'growth-random-test':'比较两版落地页需要多少访客',
+  'humanizer-zh':'把这份通知改得自然一点',
+  'org-raci':'列出每个环节由谁负责、谁拍板',
+  'org-vendor':'对比两家供应商的续约报价',
+  reconciliation:'找出流水和明细账的差额',
+  'review-contract':'按公司底线核对这份采购合同',
+  'tech-adr':'记录这次选型的理由和代价',
+  'tech-api':'检查重复提交会不会多扣款',
+  'tech-charts':'用图表比较各地区季度销售额',
+  'tech-debug':'定位导出报表时偶尔失败的原因',
+  'tech-handoff':'补齐这个页面的加载和失败状态',
+  'tech-migration':'梳理旧版本下线前的检查项',
+  'tech-profile':'看看这批数据能否用来做月报',
+  'tech-spec':'把这个需求拆成可验收的条件',
+  'tech-synthesis':'归纳这五份访谈里的共同诉求',
+  'tech-ux-copy':'改写登录失败后的操作提示',
+  'tech-validate':'复算周报里的同比增长率',
+  'tech-vitals':'找出首页加载慢的原因',
+  'work-preflight':'开始前检查资料是否齐全',
+};
+
 export function SkillCard({ skill, refresh, onCancel, isOpen, onExpand }) {
   const [draft, setDraft] = useState(skill ?? { content: initialContent, enabled: true });
   const [localOpen, setLocalOpen] = useState(!skill), [busy, setBusy] = useState(false), [status, setStatus] = useState(''), [confirmDelete, setConfirmDelete] = useState(false);
@@ -73,13 +103,15 @@ export function SkillCard({ skill, refresh, onCancel, isOpen, onExpand }) {
       <div className="skill-heading">
         <button type="button" className="skill-open" aria-expanded={expanded}
           aria-label={expanded ? `收起${skill.name}` : `配置${skill.name}`} onClick={()=>onExpand ? onExpand(!expanded) : setLocalOpen(!expanded)}>
+          <span className="skill-icon"><Icon name="skill" size={20} /></span>
           <span className="skill-title"><span title={skill.name}>{skill.name}</span>
             <span className="skill-source ui-tag">{sourceLabels[skill.source]}{skill.customized && ' · 已修改'}</span>
           </span>
         </button>
         <label className="skill-switch"><input type="checkbox" role="switch" aria-label={`启用${skill.name}`} checked={draft.enabled} disabled={busy} onChange={toggle} /></label>
       </div>
-      <span className="skill-description" title={skill.description}>{skill.description}</span>
+      <span className="skill-description" title={skill.description}>{skill.description?.match(/^[^。！？\n]+[。！？]?/)?.[0] || skill.description}</span>
+      <span className="catalog-example">这样吩咐它「{builtin && !skill.customized && Object.hasOwn(skillExamples,skill.id) ? skillExamples[skill.id] : `用“${skill.name}”处理这份材料`}」</span>
     </div> : <h4>新建技能</h4>}
     {expanded && <div className="skill-detail">
       {skill && <dl className="skill-metadata">
@@ -115,7 +147,7 @@ export function SkillCard({ skill, refresh, onCancel, isOpen, onExpand }) {
   </article>;
 }
 
-export default function SkillsPanel({ data, refresh }) {
+export default function SkillsPanel({ pageActions = actions => actions, data, refresh }) {
   const [search, setSearch] = useState(''), [adding, setAdding] = useState(false), [busy, setBusy] = useState(false), [status, setStatus] = useState('');
   const [filter,setFilter] = useState('all'), [openId,setOpenId] = useState(null);
   const query = search.trim().toLocaleLowerCase();
@@ -141,15 +173,15 @@ export default function SkillsPanel({ data, refresh }) {
     setBusy(true); setStatus('');
     try { const picked = await invoke('dialog:pickSkillPath'); if (picked?.path) { await invoke('skill:importFromPath', { path: picked.path }); await refresh(); setStatus('技能已导入。'); } } catch (e) { setStatus(errorText(e)); } finally { setBusy(false); }
   }
-  return <div className="stack skills-panel"><div className="skills-toolbar"><div className="skill-search"><Icon name="search" size={16} /><input type="search" aria-label="搜索技能" placeholder="搜索技能" value={search} onChange={e => setSearch(e.target.value)} /></div><button className="primary-button" disabled={adding} onClick={() => setAdding(true)}>新建技能</button><ActionMenu label="更多技能操作"><button type="button" role="menuitem" disabled={busy} onClick={syncLocal}>同步本机技能</button><button type="button" role="menuitem" disabled={busy} onClick={importSkill}>导入技能</button></ActionMenu></div>
-    <div className="skill-filters" role="group" aria-label="筛选技能">
+  return <div className="stack skills-panel"><div className="skills-toolbar"><div className="skill-search"><Icon name="search" size={16} /><input type="search" aria-label="搜索技能" placeholder="搜索技能" value={search} onChange={e => setSearch(e.target.value)} /></div>{pageActions(<><button className="primary-button" disabled={adding} onClick={() => setAdding(true)}>新建技能</button><ActionMenu label="更多技能操作"><button type="button" role="menuitem" disabled={busy} onClick={syncLocal}>同步本机技能</button><button type="button" role="menuitem" disabled={busy} onClick={importSkill}>导入技能</button></ActionMenu></>)}</div>
+    <div className="catalog-filters skill-filters" role="group" aria-label="筛选技能">
       {Object.entries(filters).map(([key,label])=><button key={key} type="button" aria-pressed={filter===key}
         onClick={()=>setFilter(key)}>{label}<small>{counts[key]}</small></button>)}
       <InfoTip label="技能使用范围" text="本方员工共用，外部会话仅可用未修改的内置业务技能。" />
     </div>
     {status && <p role="status" className="status-message">{status}</p>}
     {adding && <SkillCard refresh={refresh} onCancel={() => setAdding(false)} />}
-    <div className="settings-card-grid skill-list">
+    <div className="catalog-grid skill-list">
       {skills.map(({skill}) => <SkillCard key={skill.id} skill={skill}
         isOpen={openId===skill.id} onExpand={open=>setOpenId(open ? skill.id : null)}
         refresh={refresh} />)}

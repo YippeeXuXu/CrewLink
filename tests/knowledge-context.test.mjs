@@ -65,8 +65,10 @@ test('memory revisions, scopes, ownership and cross-company revocation are enfor
   assert.ok(!store.context(ctx(privateRoom), [], '产品价格', false).context.includes('45万元'));
 
   await workspaceStore.setMember('first', peerId, 'member', owner);
-  await workspaceStore.setProjectGrant('first', peerId, { accessLevel: 'chat_only', fileGrant: 'chat_only' }, owner);
+  await workspaceStore.setProjectGrant('first', peerId, { accessLevel: 'read_only' }, owner);
   assert.equal(store.context(ctx('first', peer), [], '产品价格', false).context, '');
+  await workspaceStore.setProjectGrant('first', peerId, { accessLevel: 'chat_only', fileGrant: 'chat_only' }, owner);
+  assert.deepEqual(store.context(ctx('first', peer), [], '产品价格', false).references, [{ id: outward.id, revision: outward.revision }]);
   await workspaceStore.setProjectGrant('first', peerId, { accessLevel: 'same_as_owner', fileGrant: 'chat_only' }, owner);
   for (const actor of [owner, peer]) {
     const external = store.context(ctx('first', actor), [], '产品价格', false);
@@ -515,15 +517,23 @@ test('U-179 · 升级补一条内部常驻规则，保留同名手写记忆、�
   const original = f.store.communication(owner);
   assert.equal(original.enabled, true);
   assert.equal(original.builtinKey, 'communication');
-  assert.equal(original.text.split('\n').length, 6);
+  const rules = original.text.split('\n');
+  assert.equal(rules.length, 4);
+  assert.match(rules[0], /先说结论.*进展.*拍板.*分段.*表格.*机械编号/);
+  assert.match(rules[1], /表格、文档、PPT 或网页.*重算公式.*原始数据.*明细、图表和正文/);
+  assert.match(rules[2], /群里交接.*文件.*SHA 校验码、字节数、公式源码、临时脚本名.*别贴进群/);
+  assert.match(rules[3], /一次问完.*推荐选项和理由.*信息和授权够了就直接做/);
   assert.notEqual(original.id, manual.id);
   const custom = f.store.save({entryId: original.id, expectedRevision:1, title:'表达约定', text:'文件中用短句。'}, owner);
+  f.reopen();
+  f.store.initialize(owner);
+  assert.deepEqual(f.store.communication(owner), custom);
   const disabled = f.store.updateCommunication({expectedRevision:custom.revision, enabled:false}, owner);
   f.reopen();
   f.store.initialize(owner);
   assert.deepEqual(f.store.communication(owner), disabled);
   assert.deepEqual(f.store.list({scope:'company'}, owner).filter(row => !row.builtinKey), [manual]);
-  assert.doesNotMatch(f.store.context(f.ctx('first'), [], '表达约定 文件中用短句', false).context, /文件中用短句|①②③④/);
+  assert.doesNotMatch(f.store.context(f.ctx('first'), [], '表达约定 文件中用短句', false).context, /文件中用短句|群里交接只发/);
   assert.throws(() => f.store.updateCommunication({expectedRevision:1, reset:true}, owner), {code:'knowledge/changed'});
   const restore = f.store.updateCommunication({expectedRevision:disabled.revision, reset:true}, owner);
   assert.equal(restore.text, original.text);

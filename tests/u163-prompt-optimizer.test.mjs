@@ -247,8 +247,8 @@ test('U-163 · 设置组件查找、展开和编辑规则，选模型、保存�
     index=undefined;
     return flatten(tree).find(node=>node.type===name || node.props.children===name).props;
   }
-  for (const keyword of ['改写规则','提示词优化模型','优化提示词']) {
-    assert.equal(searchSettings(keyword)[0].label,'模型与引擎');
+  for (const keyword of ['改写规则','提示词优化模型','优化提示词','润色提问']) {
+    assert.equal(searchSettings(keyword)[0].label,'运行与操作记录');
     assert.equal(settingTarget(keyword),draw().props['data-setting-id']);
   }
   assert.match(renderToStaticMarkup(model()),/自动选择副手或快速模型/);

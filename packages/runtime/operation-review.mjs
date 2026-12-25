@@ -12,13 +12,13 @@ const reasons = {
 };
 
 export function reviewExplanation(policy, employee, external, operation, plan, reason) {
-  if (external) return '自动代审未生效 · 涉及外部伙伴的会话由你确认';
+  if (external) return '智能把关未生效 · 涉及外部伙伴的会话由你确认';
   if (policy.reviewer !== 'auto_review') {
-    if (employee?.reviewer === 'auto_review') return '自动代审未生效 · 本项目限制了代审或仅允许只读';
-    return '自动代审未启用 · ' + (policy.sandbox === 'read_only' ? '超出只读范围' :
-      plan.network ? '命令需要联网' : plan.directories?.length ? '超出工作区' : '此操作需要你确认');
+    if (employee?.reviewer === 'auto_review') return '智能把关未生效 · 本项目限制了代审或仅允许只读';
+    return '智能把关未启用 · ' + (policy.sandbox === 'read_only' ? '超出只读范围' :
+      plan.network ? '命令需要联网' : plan.directories?.length ? '超出项目文件夹' : '此操作需要你确认');
   }
-  if (reason) return (['unconfigured','provider_error','timeout'].includes(reason) ? '自动代审未生效' : '自动代审转人工') + ' · ' + reasons[reason];
+  if (reason) return (['unconfigured','provider_error','timeout'].includes(reason) ? '智能把关未生效' : '智能把关转人工') + ' · ' + reasons[reason];
   const cause = plan.network ? '命令联网可能向外发送数据' :
     operation === 'mcp_write' ? '会修改外部服务或产生无法撤回的操作' :
     operation === 'mcp_read' ? '需要使用外部服务授权' :
@@ -27,7 +27,7 @@ export function reviewExplanation(policy, employee, external, operation, plan, r
     plan.directories?.length ? '超出本次授权范围' :
     plan.confirm ? '已读取外部资料，需确认后续操作范围' :
     plan.write ? '此操作会改动原件或在授权范围外写入' : '无法核实目标是否在授权范围内';
-  return '自动代审已启用 · 本次由你确认，' + cause;
+  return '智能把关已启用 · 本次由你确认，' + cause;
 }
 
 function classify(result, employeeId) {

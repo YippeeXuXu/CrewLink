@@ -160,7 +160,7 @@ export async function dispatchMeeting(invoke, { roomId, meeting, target, recipie
 }
 
 export function engineLabel(engine) {
-  if (engine === 'sensevoice') return 'SenseVoice 高精度引擎（支持多人声纹分离）';
+  if (engine === 'sensevoice') return '本机离线（可区分不同说话人）';
   if (engine === 'system') return 'macOS 系统自带识别（双轨：我 / 对方）';
   return '当前设备仅支持导入字幕';
 }

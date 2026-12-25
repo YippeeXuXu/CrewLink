@@ -51,7 +51,7 @@ export function planEmployeeBatch(store, { employeeIds, patch }, actor) {
     persona && '职责改为「' + summaryText(persona) + '」',
     followDefault && '跟随全局默认模型',
     modelId && `模型改为 ${friendlyModelName(modelId)}（${summaryText(account.label)}）`,
-    reasoningEffort && `思考强度设为${REASONING_LABELS[reasoningEffort] ?? (reasoningEffort === 'inherit' ? '跟随默认' : '默认')}`,
+    reasoningEffort && `回答深度设为${REASONING_LABELS[reasoningEffort] ?? (reasoningEffort === 'inherit' ? '跟随默认' : '默认')}`,
     changePolicy && '权限改为' + [...new Set(members.map(({ config }) => PERMISSION_LABELS[permissionPreset(config)]))].join('、'),
   ].filter(Boolean);
   return { members, question: `为 ${members.map(member => member.name).join('、')} 批量修改配置？\n${changes.join('，')}。` };

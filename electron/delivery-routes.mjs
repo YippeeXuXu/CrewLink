@@ -57,7 +57,7 @@ function saveBySelection(path, data, extension) {
   return name;
 }
 
-export function deliveryHandlers({ runtime, actor, dataDir, docWorkerHost, visibleRoomMessages, writeRichClipboard = unavailable,
+export function deliveryHandlers({ runtime, actor, dataDir, assertAttachmentAccess, docWorkerHost, visibleRoomMessages, writeRichClipboard = unavailable,
   pickSavePath = unavailable, printPdf = unavailable, getFileIcon, openPath = unavailable, revealFile = unavailable }) {
   const apps = deliveryApps({ getFileIcon, openPath, revealFile });
   const copies = new Set();
@@ -68,7 +68,8 @@ export function deliveryHandlers({ runtime, actor, dataDir, docWorkerHost, visib
     writeFileSync(path,data,{flag:'wx',mode:0o600});
     return path;
   }
-  function checkDownload({ roomId }) {
+  function checkDownload({ roomId, attachmentId }) {
+    if (attachmentId) assertAttachmentAccess?.(roomId,attachmentId);
     const workspace = runtime.workspaceStore;
     const project = workspace.getProject(roomId);
     if (project && (actor.kind !== 'local-owner' || project.joinedLinkId) &&
@@ -138,7 +139,7 @@ export function deliveryHandlers({ runtime, actor, dataDir, docWorkerHost, visib
   }
   const handlers = {
     'shell:openCreatedFile': openCreatedFile,
-    'delivery:resolve': input => store.resolve(input),
+    'delivery:resolve': async input => { checkDownload(input); return store.resolve(input); },
     'deliverables:listOpenWithApps': input => nativeFile(input,'list'),
     'deliverables:openWith': input => nativeFile(input,'open'),
     'deliverables:reveal': input => nativeFile(input,'reveal'),

@@ -24,14 +24,14 @@
 | React、Electron、Vite 及传递依赖 | `package.json`、`package-lock.json` | B | 当前工作区已存在依赖安装与锁文件 | 安装状态不代表许可证与分发义务已核验；完整许可证清单待补 |
 | Pi：`@earendil-works/pi-ai@1.8.0`、`@earendil-works/pi-agent-core@1.8.0` | Pi 集成目标包名与版本 | B | 修正来源登记；本次 P2P Spike 不安装或改动 Pi 依赖 | 包名、目标版本登记不代表包内容与许可证已核验 |
 | `hyperswarm@4.17.2` 及传递依赖 | `packages/p2p/spike-transport.mjs`、`package.json`、`package-lock.json` | B | 已核实安装包版本及精确版本声明 | 本地包元数据与 LICENSE 声明 MIT；完整传递依赖许可证与分发通知待核验 |
-| Apache License 2.0 | [根许可证](../LICENSE)、[站点许可证](../server/LICENSE) | B（许可证文本） | 两份正文一致，附录采用项目署名 | [Apache 官方文本](https://www.apache.org/licenses/LICENSE-2.0.txt) |
+| MIT License | [根许可证](../LICENSE)、[站点许可证](../server/LICENSE) | B（许可证文本） | 两份正文一致，版权署名为 YippeeXuXu | [OSI 标准文本](https://opensource.org/license/mit) |
 | 内置技能改编 | `skills/` | B | 对应的版本、原始作者及许可见[第三方声明](../skills/THIRD-PARTY-NOTICES.txt) | 再分发时保留相关声明 |
 | 7z-wasm 1.2.0 | 桌面端压缩包读取依赖 | B | LGPL-2.1 或更新版本，另含 unRAR 限制 | 见[压缩包依赖声明](../skills/THIRD-PARTY-NOTICES.txt)和依赖原文 |
 | MiniLM、SenseVoice、声纹与语音活动检测资源 | 本地构建缓存 | B | 权重不进入源码仓库 | 打包前分别核对[向量模型](../scripts/fetch-bundled-embedding.mjs)和[语音文件清单](../packages/runtime/meeting-asr.mjs)的上游许可 |
 
 ## 源码与发行包核验
 
-- [x] 桌面端和站点均声明 Apache-2.0。项目署名和使用范围见 [NOTICE](../NOTICE)。
+- [x] 桌面端和站点均声明 MIT。项目署名和使用范围见 [NOTICE](../NOTICE)。
 - [x] 首页、关于页和贡献指南标明当前许可。项目许可不替代第三方条款。
 - [x] 本次不复制来源仓库资产，品牌图形独立绘制。
 - [x] 不写入任何实际密钥、个人服务域名或个人 IP；本机回环开发地址不属于个人服务地址。

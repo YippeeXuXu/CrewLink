@@ -64,7 +64,7 @@ export function searchMessages(messages, { roomId, query, filter = 'all', sender
     const [matchedField, text, kind] = match, preview = searchPreviewText(text);
     const start = Math.max(0, preview.toLocaleLowerCase().indexOf(cleanNeedle) - 60);
     results.push({ messageId: message.messageId, roomId: message.roomId, senderId: message.authorPrincipalId, senderName: message.authorLabel, createdAt: message.createdAt, kind, snippet: preview.slice(start, start + 240), matchedField,
-      attachments: paged ? attachments.map(({ id, name, kind, size, extractionStatus, relPath }) => ({ id, name, kind, size, extractionStatus, ...(relPath && {relPath}) })) : attachments });
+      attachments: paged ? attachments.map(({ id, name, kind, size, extractionStatus, transferStatus, relPath }) => ({ id, name, kind, size, extractionStatus, ...(transferStatus && {transferStatus}), ...(relPath && {relPath}) })) : attachments });
     if (!paged && results.length === limit) break;
   }
   return paged ? { results, nextCursor: null } : results;

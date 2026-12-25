@@ -1,4 +1,4 @@
-import { SettingsMetrics } from './components/SettingsMetrics.jsx';
+import StewardSetup from './StewardSetup.jsx';
 import { StatusPill } from './components/StatusPill.jsx';
 import { providerModels, filterProviderModels } from './settings-wave2.js';
 import { reasoningOptionsForModel, normalizeReasoningEffort } from '../../packages/shared/model-reasoning.js';
@@ -26,12 +26,10 @@ export function AccountCard({ account, refresh, onEdit }) {
     catch (error) { setStatus(errorText(error)); }
     finally { pending.current = false; setBusy(false); }
   }
-  const modelCount = providerModels(account).length;
-  return <article className="soft-card provider-account">
-    <div className="account-summary">
-      <div className="provider-identity"><h4 title={account.label}>{account.label}</h4><small className="provider-protocol">{(account.apiKind ?? (account.vendor === 'anthropic' ? 'anthropic' : 'openai-compatible')) === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'}</small></div>
+  return <article className="provider-account">
+    <div className="account-summary setting-row">
+      <div className="provider-identity"><h4 title={account.label}>{account.label}</h4></div>
       <StatusPill tone={!account.enabled ? 'muted' : providerHasCredentials(account) ? 'success' : 'warning'}>{!account.enabled ? '已停用' : providerHasCredentials(account) ? '已配置' : '待配置'}</StatusPill>
-      <small className="model-count">{modelCount} 个模型</small>
       <input type="checkbox" role="switch" aria-label={`启用${account.label}`} checked={account.enabled} disabled={busy} onChange={toggleEnabled} />
       <button type="button" className="secondary-button" aria-label={`编辑${account.label}`} aria-haspopup="dialog" disabled={busy} onClick={onEdit}>编辑</button>
     </div>
@@ -39,7 +37,7 @@ export function AccountCard({ account, refresh, onEdit }) {
   </article>;
 }
 
-export function ProviderDialog({ account, presets, refresh, onClose }) {
+export function ProviderDialog({ account, presets, refresh, onClose, focusKey = false }) {
   const preset = presets.find(p => p.id === 'deepseek') ?? presets[0];
   const [config, setConfig] = useState(account ? { ...account, manualModels: account.manualModels ?? [], apiKind: account.apiKind ?? (account.vendor === 'anthropic' ? 'anthropic' : 'openai-compatible') } : { label: preset?.name ?? '', apiKind: preset?.apiKind ?? 'openai-compatible', baseUrl: preset?.baseUrl ?? '', enabled: true, manualModels: [] });
   const [key, setKey] = useState(''), [manual, setManual] = useState(''), [status, setStatus] = useState(''), [error, setError] = useState('');
@@ -52,7 +50,7 @@ export function ProviderDialog({ account, presets, refresh, onClose }) {
   useEffect(() => {
     const dialog = dialogRef.current, previous = document.activeElement;
     dialog.showModal();
-    dialog.querySelector('input')?.focus({ preventScroll: true });
+    dialog.querySelector(focusKey ? '.provider-key-input input' : 'input')?.focus({ preventScroll: !focusKey });
     return () => { dialog.close(); if (previous?.isConnected) previous.focus({ preventScroll: true }); };
   }, []);
   const close = () => { if (!pending.current) onClose?.(); };
@@ -140,7 +138,7 @@ export function ProviderDialog({ account, presets, refresh, onClose }) {
     <header className="provider-modal-head"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button" aria-label={`关闭${title}`} disabled={busy} onClick={close}><Icon name="close" size={18} /></button></header>
     <form className="provider-form" onSubmit={event => { event.preventDefault(); return save(); }}>
       <div className="provider-modal-body">
-        <div className="provider-config">
+        <div className="provider-config inset-card inset-rows">
         <div className="provider-basics"><Field label="配置名称" required maxLength={120} disabled={busy} value={config.label} onChange={event => change({ label: event.target.value })} /><Field label="接入方式"><CustomSelect disabled={busy} value={config.apiKind} options={[{ value: 'openai-compatible', label: 'OpenAI 兼容' }, { value: 'anthropic', label: 'Anthropic' }]} onChange={apiKind => change({ apiKind })} /></Field></div>
         <div className="provider-address"><Field label="服务地址" required type="url" disabled={busy} placeholder="https://api.example.com/v1/chat/completions" value={config.baseUrl} onChange={event => change({ baseUrl: event.target.value })} />
           <div className="provider-presets" aria-label="地址快捷预设">{['deepseek', 'openai', 'anthropic', 'openrouter', 'siliconflow', 'magpie'].map(id => presets.find(p => p.id === id)).filter(Boolean).map(p => <button key={p.id} type="button" disabled={busy} onClick={() => change({ vendor: p.id, label: p.name, apiKind: p.apiKind ?? (p.id === 'anthropic' ? 'anthropic' : 'openai-compatible'), baseUrl: p.baseUrl })}>{p.name}</button>)}</div>
@@ -151,7 +149,7 @@ export function ProviderDialog({ account, presets, refresh, onClose }) {
           </div><span id={connectionId} role="status" aria-live="polite" className={`provider-connection ${connection ? (connection.ok ? 'success' : 'error') : ''}`} title={connection?.message}>{connection ? (connection.ok ? '✓' : '✕') : ''}<span className="sr-only">{connection?.message}</span></span><button type="button" className="secondary-button" disabled={busy} onClick={testConnection}>{testing ? '正在测试…' : '测试连接'}</button></div>
         </div>
         </div>
-        <div className="field provider-models"><label htmlFor={`${keyId}-model`}>模型名称与清单</label>
+        <div className="field provider-models inset-card inset-body"><label htmlFor={`${keyId}-model`}>模型名称与清单</label>
           <div className="provider-model-controls"><input id={`${keyId}-model`} aria-label="手动补充模型 ID" placeholder="模型 ID" maxLength={256} disabled={busy} value={manual} onChange={event => { setManual(event.target.value); setConnection(null); }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); addModel(); } }} /><button className="secondary-button" type="button" disabled={!manual.trim() || busy} onClick={addModel}>添加</button><button className="secondary-button" type="button" disabled={busy} onClick={() => { if (dialogRef.current.querySelector('form').reportValidity()) return save(true); }}>{discovering ? '正在获取…' : '获取可用模型'}</button></div>
           <details ref={pickerRef} className="settings-disclosure provider-model-picker">
             <summary><strong>可用模型 · 已选 {models.filter(model => !removedModels.includes(model)).length} / {models.length}</strong></summary>
@@ -159,7 +157,7 @@ export function ProviderDialog({ account, presets, refresh, onClose }) {
             <div className="provider-model-list" aria-label="可用模型">{visibleModels.map(model => <label className="provider-model-option" key={model}><input type="checkbox" disabled={busy} checked={!removedModels.includes(model)} onChange={event => selectModel(model, event.target.checked)} /><span title={model}>{model}</span></label>)}{!visibleModels.length && <p className="model-picker-empty">{models.length ? '没有匹配的模型' : '获取可用模型，或手动添加模型 ID'}</p>}</div>
           </details>
         </div>
-        {!config.id && <label className="switch-row provider-enabled"><span>启用供应商</span><input type="checkbox" role="switch" disabled={busy} checked={config.enabled} onChange={event => change({ enabled: event.target.checked })} /></label>}
+        {!config.id && <label className="switch-row provider-enabled inset-card inset-body"><span>启用供应商</span><input type="checkbox" role="switch" disabled={busy} checked={config.enabled} onChange={event => change({ enabled: event.target.checked })} /></label>}
         <div className="provider-form-status" aria-live="polite">{error ? <p className="error" role="alert">{error}</p> : <p role="status">{status}</p>}</div>
       </div>
       <footer className="provider-modal-foot">
@@ -168,6 +166,20 @@ export function ProviderDialog({ account, presets, refresh, onClose }) {
       </footer>
     </form>
   </dialog>;
+}
+
+export function PlatformDetails({accounts}) {
+  const enabled = accounts.filter(a => a.enabled);
+  return <section className="settings-group" data-setting-id="platform-details">
+    <h4>平台详情</h4>
+    <div className="settings-card">
+      <details className="settings-disclosure">
+        <summary>已启用 {enabled.length} / {accounts.length} 个平台 · 共 {enabled.reduce((sum,a)=>sum + providerModels(a).length, 0)} 个已启用模型</summary>
+        {accounts.map(a => <div className="setting-row" key={a.id}><span>{a.label}</span>
+          <span>{(a.apiKind ?? a.vendor) === 'anthropic' ? 'Anthropic' : 'OpenAI 兼容'} · {providerModels(a).length} 个模型</span></div>)}
+      </details>
+    </div>
+  </section>;
 }
 
 function modelConfig({ providerAccountId, modelId, reasoningEffort }, account) {
@@ -205,25 +217,32 @@ function DefaultModel({ data, refresh, editing }) {
     } catch (error) { if (token === request.current) setStatus(errorText(error)); }
     finally { pending.current = false; setBusy(false); }
   }
-  return <section className="soft-card default-model-card" aria-label="全局默认模型"><fieldset disabled={busy} className="default-model-fields"><Field label="默认模型"><GroupedModelSelect accounts={data.providerAccounts} value={config} onChange={save} /></Field><Field label="默认思考强度"><CustomSelect disabled={!config.providerAccountId || !supported} value={effort} options={options} onChange={reasoningEffort => save({ reasoningEffort })} /></Field></fieldset>
+  return <section className="settings-group"><h4>全局默认模型</h4>
+    <fieldset disabled={busy} className="settings-card">
+      <Field row label="默认模型"><GroupedModelSelect accounts={data.providerAccounts} value={config} onChange={save} /></Field>
+      {account && supported && <Field row label="默认回答深度" settingId="depth"><CustomSelect value={effort} options={options} onChange={reasoningEffort => save({ reasoningEffort })} /></Field>}
+    </fieldset>
     <p className="status-message" role="status">{busy ? '正在保存…' : status}</p>
   </section>;
 }
-export default function ModelSettings({ data, refresh }) {
+export default function ModelSettings({ data, refresh, onReady }) {
   const [editing, setEditing] = useState(null);
   useEffect(() => {
     const accounts = data.providerAccounts.filter(localMagpie);
     if (accounts.length) Promise.allSettled(accounts.map(refreshLevels)).then(refresh);
   }, []);
-  const enabled = data.providerAccounts.filter(account => account.enabled);
-  return <div className="stack model-settings">
-    {data.providerAccounts.length > 1 && <SettingsMetrics items={[
-      ['供应商', data.providerAccounts.length], ['已启用', enabled.length],
-      ['已启用模型', enabled.reduce((sum, account) => sum + providerModels(account).length, 0)],
-    ]} />}
-    <DefaultModel editing={editing} data={data} refresh={refresh} />
-    {data.providerAccounts.map(account => <AccountCard key={account.id} account={account} refresh={refresh} onEdit={() => setEditing(account)} />)}
-    <button type="button" data-setting-id="provider" className="secondary-button provider-add" aria-haspopup="dialog" onClick={() => setEditing({})}>+ 添加供应商</button>
-    {editing && <ProviderDialog account={editing.id ? editing : undefined} presets={data.presets} refresh={refresh} onClose={() => setEditing(null)} />}
+  return <div className="general-settings">
+    {data.providerAccounts.length > 0 && <DefaultModel editing={editing} data={data} refresh={refresh} />}
+    <section className="settings-group">
+      <h4 className="row spread">AI 平台
+        <button type="button" data-setting-id="provider" className="text-button" aria-haspopup="dialog" onClick={() => setEditing({quick:true})}>+ 添加平台</button>
+      </h4>
+      {data.providerAccounts.length > 0 && <div className="settings-card">
+        {data.providerAccounts.map(account => <AccountCard key={account.id} account={account} refresh={refresh} onEdit={() => setEditing(account)} />)}
+      </div>}
+    </section>
+    {editing?.quick && <StewardSetup data={data} refresh={refresh} onReady={onReady}
+      onClose={() => setEditing(null)} manage={() => setEditing({})} />}
+    {editing && !editing.quick && <ProviderDialog account={editing.id ? editing : undefined} presets={data.presets} refresh={refresh} onClose={() => setEditing(null)} />}
   </div>;
 }

@@ -8,6 +8,7 @@ import { createCrewLinkRuntime } from '../packages/runtime/index.mjs';
 import { createSetupTools } from '../packages/runtime/setup-tools.mjs';
 
 import { BUILTIN_TEMPLATES } from '../packages/company-core/builtin-templates.js';
+import { popularColleagues, starterPrompts } from '../apps/desktop/presentation.js';
 import { parsePack } from '../packages/runtime/exchange.mjs';
 
 const owner = { kind: 'local-owner', callerId: 'owner' };
@@ -88,13 +89,38 @@ test('steward self-service and reuse avoid unnecessary hiring and groups', async
   assert.deepEqual(f.dispatched[0].message.audience, ['local-owner:owner', 'local:' + employee.id]);
 });
 
+test('U-222 · 管家按目录组队，复用在岗同事并保留每岗的首句示例', async t => {
+  const f = fixture(t);
+  const employeeTemplates = f.store.listTemplates();
+  const recommended = () => popularColleagues({ employees:f.store.listEmployees(), employeeTemplates }).slice(0, 3);
+  const keys = ['content-planner', 'data-analyst', 'project-lead'];
+  assert.deepEqual(recommended().map(row => row.key), keys);
+  const existing = f.store.applyTemplate('data-analyst', owner, {name:'已聘分析员'});
+  assert.equal(recommended()[1].id, existing.id);
+  const ctx = {...base, confirmSetup:async () => yes};
+  const { templates } = await f.tools.execute('crewlink_get_setup_status', {}, ctx);
+  assert.deepEqual(templates.map(row => row.key), employeeTemplates.map(row => row.key));
+  const roles = templates.filter(row => row.key !== 'assistant').map(row => ({templateKey:row.key}));
+  const result = await f.execute({projectName:'季度汇报', goal:'汇总材料', roles}, ctx);
+  assert.equal(result.createdEmployees.length, 14);
+  assert.deepEqual(result.reusedEmployees.map(row => row.id), [existing.id]);
+  const { workspaceStore } = await f.restart();
+  for (const [i, id] of result.employeeIds.entries()) {
+    const person = workspaceStore.getEmployee(id);
+    const template = workspaceStore.getTemplate(roles[i].templateKey);
+    assert.equal(person.templateKey, template.key);
+    assert.equal(person.persona, template.prompt);
+    assert.equal(starterPrompts(person)[0], template.starterPrompt);
+  }
+});
+
 test('a single confirmation commits roles and one kickoff, surviving restart', async t => {
   const f = fixture(t), cards = [];
   const ctx = { ...base, confirmSetup: async card => { cards.push(card); return yes; } };
   const result = await f.execute(team, ctx);
   assert.equal(cards.length, 1);
   assert.equal(cards[0].allowCustom, false);
-  for (const text of [team.goal, '新聘 Iris', '新聘 Lily', '协调员', '执行人', '工作区自动', 'deep-reasoner，思考强度设为「高」', 'fast-mini，思考强度设为「低」']) {
+  for (const text of [team.goal, '新聘 Iris', '新聘 Lily', '协调员', '执行人', '项目文件夹自动', 'deep-reasoner，回答深度设为「深度」', 'fast-mini，回答深度设为「快速」']) {
     assert.ok(cards[0].question.includes(text), text);
   }
   assert.doesNotMatch(cards[0].question, /http|providerAccountId|workspaceDir|private:/);
@@ -177,7 +203,7 @@ test('an interrupted kickoff rolls back the employees, directory and project', a
 test('five office roles have distinct working instructions, with setup unavailable in any group', async t => {
   const f = fixture(t);
   const roles = [
-    ['content-planner', '弃购理由'],
+    ['content-planner', '对照新旧文件列出改动'],
     ['business-analyst', '分母'],
     ['data-analyst', '分母'],
     ['contract-reviewer', '签收能否同时算验收'],
@@ -286,7 +312,7 @@ test('one card applies and persists each new hire’s model and permissions', as
     return yes;
   } });
   assert.equal(cards.length, 1);
-  assert.match(cards[0].question, /新聘 Iris.*\n通过「业务专用」使用 office-small.*只读.*\n新聘 Lily.*\n.*使用 fast-mini.*自动代审/);
+  assert.match(cards[0].question, /新聘 Iris.*\n通过「业务专用」使用 office-small.*只读.*\n新聘 Lily.*\n.*使用 fast-mini.*智能把关/);
   assert.doesNotMatch(cards[0].question, /数据核对与报告复算|http|providerAccountId/);
   const { workspaceStore: store } = await f.restart();
   const [lead, other] = result.employeeIds.map(id => store.getEmployee(id));
@@ -474,7 +500,7 @@ test('首单与长期资料独立保存，项目设置可清空，持续授权�
   const result = await f.execute({...team,projectGoal:'全年招聘计划',projectDescription:'每周更新看板',
     coordinationMode:'off',sandboxLimit:'workspace_write',allowAutoReview:false,allowExternalDownload:true},ctx());
   const projectId = result.projectId;
-  assert.match(cards[0].question,/管家不加入项目群.*全年招聘计划.*每周更新看板.*关闭自动汇总.*项目内禁用自动代审/s);
+  assert.match(cards[0].question,/管家不加入项目群.*全年招聘计划.*每周更新看板.*关闭自动汇总.*项目内禁用智能把关/s);
   const [kickoff] = f.store.listMessages(projectId);
   assert.equal(kickoff.authorPrincipalId,'local:steward');
   assert.equal(kickoff.text,team.goal);

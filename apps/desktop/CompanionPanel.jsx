@@ -56,7 +56,7 @@ export function CompanionPanel() {
   const employeeId = employees.some(item => item.id === selected) ? selected : employees[0]?.id;
   return <section className="settings-group compact-settings companion-panel">
     <h4>用手机联系员工 <InfoTip label="用手机联系员工说明" text="需先自建 HTTPS 站点。配对后可与 1 位员工私聊、查看近期消息和工作进度、处理待办。项目群和伙伴会话不会同步。请保持电脑运行，退出应用后需重新配对。" /></h4>
-    <form className="settings-group-body" onSubmit={event => {
+    <form className="settings-card" onSubmit={event => {
       event.preventDefault();
       if (phase === 'off' && employeeId && url.trim()) void change('start', { url: url.trim(), employeeId });
       if (phase === 'verify' && verification.length === 8) void change('confirm', { verification });

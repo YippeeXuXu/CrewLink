@@ -11,17 +11,14 @@ export function forwardInput({ sourceConversationId, messageIds, targetConversat
     if (project) {
       const cap = store.capabilities(id, actor);
       if (project.status !== 'active' || project.ownerPrincipalId !== owner || !cap.roomIds.includes(id) ||
-          (sending && (!cap.canChat || !cap.canInvokeEmployees))) deny();
+          (sending && !cap.canChat)) deny();
       if (project.joinedLinkId) {
         const link = store.listJoinedLinks(actor).find(item => item.id === project.joinedLinkId && item.roomId === id);
         if (!link || link.connectionStatus === 'offline') deny();
       }
       const audience = project.members.map(member => member.principalId);
       const external = Boolean(project.joinedLinkId || audience.some(p => p !== owner && !p.startsWith('local:')));
-      const members = project.members.filter(member => member.principalId.startsWith('local:') &&
-        store.getEmployee(member.principalId.slice(6))?.status === 'active');
-      const recipient = members.find(member => member.role === 'coordinator') ?? members[0];
-      return { audience, external, input: { projectId: id, employeeId: recipient?.principalId.slice(6) } };
+      return { audience, external, input: { projectId: id } };
     }
     if (id.startsWith(privatePrefix)) {
       const employeeId = id.slice(privatePrefix.length);
@@ -51,6 +48,5 @@ export function forwardInput({ sourceConversationId, messageIds, targetConversat
     return [name + '：', message.text?.trim(), ...(message.attachments ?? []).map(file => '[附件] ' + file.name)].filter(Boolean).join('\n');
   }).join('\n\n');
   const text = note.trim() ? '附言：' + note.trim() + '\n\n' + body : body;
-  if (target.input.projectId && !target.input.employeeId) throw new CrewLinkError('employee/unavailable');
   return { ...target.input, text, forwarded: true, waitForAll: true };
 }

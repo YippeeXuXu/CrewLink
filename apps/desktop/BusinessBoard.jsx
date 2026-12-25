@@ -25,7 +25,7 @@ export function BusinessSource({ entry, app }) {
       {source.original && <><p>导入时的第 {source.line} 行 · 仅保留选中的列</p>
         <dl>{source.original.map(cell=><div key={cell.column}>
           <dt>第 {cell.column} 列 · {cell.label}</dt><dd>{cell.value || '空白'}</dd></div>)}</dl></>}
-      <small>文件指纹（SHA-256） {source.hash}</small></details>}
+      <small>文件防伪码 {source.hash}</small></details>}
   </article>;
 }
 
@@ -228,7 +228,7 @@ export function BusinessBoard({ app, preview = false }) {
     {blocks.map((key, i) => <div key={i}>{component(key)}</div>)}
     {drill && <Modal title={drill.code ? '原始记录 · ' + drill.code : '计算口径与来源'} onClose={() => setDrill(null)}>
       <div className="biz-stack"><p>{formulaText(config)}{(group || currentCategory || currentStatus) && ' 当前筛选为' + [group, currentCategory, currentStatus].filter(Boolean).join('、') + '。'}</p>
-        {records.slice(0, limit).map(x => <BusinessSource key={x.id} entry={x} app={app} />)}
+        <div className="inset-card inset-rows">{records.slice(0, limit).map(x => <BusinessSource key={x.id} entry={x} app={app} />)}</div>
         {!records.length && <p>暂无记录</p>}
         {records.length > limit && <button className="biz-link" onClick={() => setLimit(limit + 30)}>加载更多</button>}</div>
     </Modal>}

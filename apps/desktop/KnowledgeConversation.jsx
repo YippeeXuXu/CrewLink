@@ -70,17 +70,13 @@ export default function KnowledgeConversation({ roomId, onJump, initialEmployeeI
       {state.employees?.length > 1 && <CustomSelect aria-label="查看员工上下文" value={state.employeeId} disabled={Boolean(busy) || stopping}
         options={state.employees.map(({id,name}) => ({value:id,label:name}))}
         onChange={next=>{ if (next !== state.employeeId) { setEmployeeId(next); setState(null); setMatches(null); setQuery(''); } }}/>}
-      <div className="knowledge-context-status">
+      <div className="knowledge-context-status inset-card">
         <strong>{state.restored ? '已恢复原始上下文' : state.summary ? '使用阶段摘要和近期原文' : '使用近期原文'}</strong>
-        {state.checkpointTooLarge && <p className="muted">原摘要超出当前模型窗口，已改用可容纳的原文。</p>}
-        {state.contextWindow ? <>
-          <p>{state.modelId && state.modelId + ' · '}模型窗口 {count(state.contextWindow)} Token</p>
-          <p className="muted">{state.occupancySource === 'request' ? '最近请求估算' : '会话内容估算'} {count(state.estimatedTokens)} / 可用 {count(state.usable)} Token
-            {state.usable > 0 && Number.isFinite(state.estimatedTokens) && '（' + Math.round(state.estimatedTokens / state.usable * 100) + '%）'}</p>
-        </> : <p className="muted">{state.employeeId ? '请先在「模型与引擎」中选择可用模型。' : '本会话暂无可整理上下文的员工。'}</p>}
+        {state.checkpointTooLarge && <p className="muted">原摘要过长，已改用近期原文。</p>}
+        {!state.contextWindow && <p className="muted">{state.employeeId ? '请先在「模型与用量」中选择可用模型。' : '本会话暂无可整理前文的员工。'}</p>}
         <p className="muted">{state.restored ? '会话原文' : '近期原文'} {count(state.recentMessages)} 条 · 约 {count(state.recentCharacters)} 字</p>
-        {state.active && state.createdAt && <p className="muted">最近压缩于 {new Date(state.createdAt).toLocaleString('zh-CN')}</p>}
-        {state.active && Number.isFinite(state.beforeTokens) && <p>压缩前 {count(state.beforeTokens)} → 压缩后 {count(state.afterTokens)} · 释放 {count(state.releasedTokens)} Token</p>}
+        {state.active && state.createdAt && <p className="muted">最近整理于 {new Date(state.createdAt).toLocaleString('zh-CN')}</p>}
+        {state.active && Number.isFinite(state.beforeTokens) && <p>整理前 {count(state.beforeTokens)} → 整理后 {count(state.afterTokens)} · 释放 {count(state.releasedTokens)} 字数额度</p>}
         <div className="row wrap">
           {compacting ? <>
             <span role="status">{phaseLabels.compacting}</span>
@@ -94,9 +90,9 @@ export default function KnowledgeConversation({ roomId, onJump, initialEmployeeI
         </div>
       </div>
       {state.summary && <section aria-label="AI 阶段摘要">
-        <h3>AI 阶段摘要</h3><p className="knowledge-summary">{state.summary}</p>
+        <h3>AI 阶段摘要</h3><p className="knowledge-summary inset-card inset-body">{state.summary}</p>
       </section>}
-      {state.active && <details key={state.employeeId}>
+      {state.active && <details className="inset-card inset-body" key={state.employeeId}>
         <summary>回看原始记录</summary>
         {state.fileSources?.length > 0 && <p>资料来源 · {state.fileSources.join('、')}</p>}
         {state.sources.length ? <KnowledgeSources formatTime={formatShortTime} sources={state.sources.map(source => ({ ...source,
@@ -104,10 +100,10 @@ export default function KnowledgeConversation({ roomId, onJump, initialEmployeeI
           text: searchPreviewText(source.text).replace(/^[-*+]\s+/u, '') }))} onJump={jump} /> : <p className="muted">暂无可回看的消息</p>}
       </details>}
     </>}
-    <form className="knowledge-search row" onSubmit={search}>
+    <form className="knowledge-search row inset-card inset-body" onSubmit={search}>
       <input type="search" aria-label="检索会话原文" placeholder="检索会话原文" maxLength={1000} value={query} disabled={busy === 'search'} onChange={event => { setQuery(event.target.value); setMatches(null); }} />
       <button type="submit" className="secondary-button" disabled={!query.trim() || Boolean(busy)}>检索</button>
     </form>
-    {matches && (matches.length ? <KnowledgeSources formatTime={formatShortTime} sources={matches} onJump={jump} /> : <p className="knowledge-empty">没有找到相关消息</p>)}
+    {matches && (matches.length ? <div className="inset-card"><KnowledgeSources formatTime={formatShortTime} sources={matches} onJump={jump} /></div> : <p className="knowledge-empty">没有找到相关消息</p>)}
   </div>;
 }

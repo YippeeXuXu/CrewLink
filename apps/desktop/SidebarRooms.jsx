@@ -209,7 +209,7 @@ export default function SidebarRooms({ data, work = data.activeRuns ?? [], selec
   return <>
     <div className="sidebar-tools"><div className="sidebar-search"><Icon name="search" size={14} /><input aria-label="搜索对话" placeholder="搜索对话或职责" value={search} onChange={e => setSearch(e.target.value)} /></div><button className="icon-button new-project" title="新建项目群" aria-label="新建项目群" onClick={createProject}><Icon name="plus" size={16}/></button>
     </div>
-    <div className="rooms">
+    <div className="rooms" role="region" aria-label="会话列表">
     {pins.length > 0 && <section className="pinned-rooms" aria-label="置顶对话">
       <div className="pinned-heading">
         <h3 className="section-label"><Icon name="pin" size={12} />置顶</h3>

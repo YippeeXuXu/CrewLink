@@ -24,7 +24,7 @@ const messages = {
   'business/invalid-table': '表格没有有效数据或格式有误，请将字段名放在第一行。',
   'business/mapping': '请为必填字段选择对应列，不能重复使用同一列。',
   'business/file-type': '每次请选择一个 Excel（.xlsx）或 UTF-8 CSV 文件。',
-  'business/too-large': '表格或应用记录过多，请拆分数据。每次最多导入 100 万行、1,024 列，文件上限 200 MiB。',
+  'business/too-large': '表格或应用记录过多，请拆分数据。每次最多导入 100 万行、1,024 列，文件上限 200 MB。',
   'business/formula': '所选列含公式，请先将结果粘贴为数值后导入。',
   'business/invalid-config': '请核对字段、页面和组件设置。',
   'doc/': '无法读取表格，请检查文件格式、编码和大小。',
@@ -158,21 +158,21 @@ function LinkForm({ app, save, busy, link }) {
     <div className="biz-line"><strong>局域网访问</strong>
       <InfoTip label="局域网授权说明" text="仅适用于可信局域网，使用 HTTP。持链接者可按授权范围访问，维护和冲突处理只在本机进行。主机需保持在线。链接 8 小时后过期，退出应用、发布新版本、恢复布局或解散项目群也会停止访问。" />
     </div>
-    {link ? <div className="biz-stack"><label>授权链接（仅显示一次）<input readOnly value={link.url} onFocus={e => e.target.select()} /></label>
+    {link ? <div className="biz-stack inset-card inset-body"><label>授权链接（仅显示一次）<input readOnly value={link.url} onFocus={e => e.target.select()} /></label>
       <button className="primary-button" onClick={async () => {
         try { await copyText(link.url); setCopied('已复制'); } catch { setCopied('请选中上方链接手动复制'); }
       }}>{copied || '复制链接'}</button></div> :
-      <form className="biz-stack" onSubmit={submit}>
+      <form className="biz-stack inset-card inset-rows" onSubmit={submit}>
         <label>授权给<input name="reporter" maxLength={60} required pattern=".*\S.*" placeholder="填写姓名，作为填报来源" /></label>
         <label>访问范围<CustomSelect label="访问范围" name="access"
           options={['base', ...(app.config.mode === 'events' ? ['event'] : []), 'view'].map(value => ({ value, label: accessName(value) }))} /></label>
         <label>限定{app.config.labels.code}<input name="code" maxLength={4000} placeholder="留空允许全部编号" /></label>
         <button className="primary-button" disabled={busy}>开启局域网并生成链接</button>
       </form>}
-    {app.grants.map(grant => <div className="biz-line" key={grant.grantId}>
+    <div className="inset-card inset-rows">{app.grants.map(grant => <div className="biz-line" key={grant.grantId}>
       <div><strong>{grant.reporter} · {accessName(grant.access)}</strong><p>{grant.code || '全部编号'} · {stamp(grant.expires)} 到期</p></div>
       <button className="secondary-button" disabled={busy} onClick={() => save('revoke', { id: app.id, grantId: grant.grantId })}>撤销</button>
-    </div>)}
+    </div>)}</div>
   </div>;
 }
 
@@ -334,9 +334,9 @@ export function BusinessApps({ projects = [], projectId = '', initialId = '' }) 
           <div className="biz-line"><button className="secondary-button" onClick={() => show('编辑应用', { designer: true })}>编辑字段和布局</button>
             <button className="secondary-button" onClick={() => show('局域网授权', { sharing: true })}>局域网授权 · {app.grants.length}</button>
             <button disabled={busy} className="secondary-button" title="副本保存到本机应用库，仅包含当前结构与规则。" onClick={() => save('copy', { id: app.id, version: app.version })}>复制为空白模板</button></div>
-          <details><summary>版本历史 · {app.versions.length} 版</summary>{app.versions.map(x => <div className="biz-line" key={x.version}>
+          <details><summary>版本历史 · {app.versions.length} 版</summary><div className="inset-card inset-rows">{app.versions.map(x => <div className="biz-line" key={x.version}>
             <span>第 {x.version} 版 · {stamp(x.createdAt)}{x.restoredFrom ? ' · 恢复自第 ' + x.restoredFrom + ' 版' : ''}</span>
-            {app.version === x.version ? <small>当前版本</small> : <button className="biz-link" onClick={() => show('预览旧布局', { designer: true, restore: x })}>预览恢复</button>}</div>)}</details>
+            {app.version === x.version ? <small>当前版本</small> : <button className="biz-link" onClick={() => show('预览旧布局', { designer: true, restore: x })}>预览恢复</button>}</div>)}</div></details>
         </>}
         {error && <p className="error" role="alert">{error}</p>}</div>
     </Modal>}

@@ -39,7 +39,7 @@ function BackupScope() {
   return <details className="profile-backup-scope">
     <summary>查看备份范围和恢复注意事项 <InfoTip label="备份范围说明" text="备份不含附件、交付文件和登录凭据。" /></summary>
     <p>包含员工和头像、自建项目索引、聊天正文、常用指令、可恢复的置顶记录、内部会话已保存的话题和会议记录、三层记忆、技能配置、工作记录、历史应用数据、用量和审计。</p>
-    <p>临时讨论、外部会话的话题和会议、凭据和站点登录、伙伴联结与私聊、外部授权、同步目录中的技能、复盘技能的撤销记录、图片创作记录、附件和交付文件不会迁移。</p>
+    <p>临时讨论、外部会话的话题和会议、凭据和站点登录、外部协作与私聊、外部授权、同步目录中的技能、复盘技能的撤销记录、图片创作记录、附件和交付文件不会迁移。</p>
     <p>恢复后保留员工权限和项目上限。项目使用新的空目录，请另行复制工作文件、重新配置模型，并检查已停用的自定义技能。</p>
   </details>;
 }
@@ -139,10 +139,10 @@ function CompanyProfile({ refresh }) {
   }
   return <section className="settings-group">
     <h4>公司资料 <InfoTip text="供员工了解公司背景。修改公司名称不会更改本机空间名称。" /></h4>
-    <form className="settings-group-body company-profile" onSubmit={save}>
-      <Field label="公司名称" value={company?.name ?? ''} required maxLength={200} disabled={!company || busy} onChange={event => edit({name:event.target.value})} />
-      <Field label="公司简介"><textarea value={company?.description ?? ''} rows="3" maxLength={64000} disabled={!company || busy} onChange={event => edit({description:event.target.value})} /></Field>
-      <div className="row spread"><span className={error ? 'error' : 'status-message'} role={error ? 'alert' : 'status'}>{error || status}</span>
+    <form className="settings-card company-profile" onSubmit={save}>
+      <Field row label="公司名称" value={company?.name ?? ''} required maxLength={200} disabled={!company || busy} onChange={event => edit({name:event.target.value})} />
+      <Field row label="公司简介"><textarea value={company?.description ?? ''} rows="3" maxLength={64000} disabled={!company || busy} onChange={event => edit({description:event.target.value})} /></Field>
+      <div className="setting-row"><span className={error ? 'error' : 'status-message'} role={error ? 'alert' : 'status'}>{error || status}</span>
         <button className="primary-button" type="submit" disabled={!company?.name.trim() || busy}>{busy ? '正在保存…' : '保存公司资料'}</button>
       </div>
     </form>
@@ -175,14 +175,14 @@ export default function ProfileSpaces({ refresh }) {
   }
   const current = profiles.find(item => item.current);
   return <div className="profile-spaces general-settings compact-settings">
-    {current && <SettingsMetrics items={[
-      ['公司空间', profiles.length], ['数据库占用', fileSize(current.databaseBytes)],
-      ['最近备份', current.lastBackupAt ? shortDateTime(current.lastBackupAt) : '暂无记录'],
-    ]} />}
     <CompanyProfile refresh={refresh} />
     <section className="settings-group">
-      <h4>本机公司空间 <InfoTip text="各空间独立保存员工、记忆和联结身份。切换时会重启应用。" /></h4>
-      <div className="settings-group-body">
+      <h4>本机公司空间 <InfoTip text="各空间独立保存员工、记忆和连接身份。切换时会重启应用。" /></h4>
+      <div className="settings-card">
+        {current && <SettingsMetrics items={[
+          ['公司空间', profiles.length], ['数据库占用', fileSize(current.databaseBytes)],
+          ['最近备份', current.lastBackupAt ? shortDateTime(current.lastBackupAt) : '暂无记录'],
+        ]} />}
         <div className="setting-row" data-setting-id="spaces"><span>公司空间</span><button type="button" className="text-button" onClick={() => setAction({ kind: 'create' })}>新建空间</button></div>
         {profiles.map(item => <div className="setting-row" key={item.id}>
           <span>{item.name}</span><div className="row">
@@ -196,7 +196,7 @@ export default function ProfileSpaces({ refresh }) {
     </section>
     <section className="settings-group">
       <h4>换机与备份 <InfoTip text="备份分块加密写入，恢复时会核验完整性并新建空间。请另行复制工作目录原文件，并妥善保管备份口令。" /></h4>
-      <div className="settings-group-body">
+      <div className="settings-card">
         {['export','restore'].map(kind => <div className="setting-row" key={kind}>
           <span>{kind === 'export' ? '当前空间' : '恢复到新空间'}</span>
           <button type="button" className="secondary-button" onClick={() => setAction({ kind })}>{actions[kind]}</button>

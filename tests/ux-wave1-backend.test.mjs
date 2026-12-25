@@ -123,7 +123,7 @@ test('employee permissions and stricter project limits persist independently fro
   try { for (const column of ['attachments_json', 'attachment_text', 'reply_to_json', 'process_json']) assert.ok(migrated.prepare('PRAGMA table_info(messages)').all().some(x => x.name === column)); } finally { migrated.close(); }
 });
 
-test('all four employee levels govern real reads and writes; all external identities remain approval-gated', async t => {
+test('employee and collaborator access follows live project grants and employee sandbox limits', async t => {
   const f = fixture(t), p = await f.invoke('project:create', { includeSteward:true, name:'权限矩阵' }), store = f.runtime.workspaceStore;
   writeFileSync(join(p.localDir, 'source.txt'), 'source');
   for (const actor of [owner, { kind: 'local-employee', callerId: 'runtime', employeeId: 'steward' }]) {
@@ -147,11 +147,15 @@ test('all four employee levels govern real reads and writes; all external identi
     await store.setProjectGrant(p.id, principalOf(actor), { accessLevel: 'coordinate' }, owner);
     await assert.rejects(f.runtime.fileGateway.readProjectFile({ projectId: p.id, actor, relPath: 'source.txt', requireApproval: true }), { code: 'approval/required' });
     await assert.rejects(f.runtime.fileGateway.writeProjectFile({ projectId: p.id, actor, relPath: 'external.txt', text: 'blocked', requireApproval: true }), { code: 'approval/required' });
-    for (const accessLevel of ['read_only', 'participate']) {
-      await f.invoke('project:setExternalPolicy', { projectId: p.id, principalId: principalOf(actor), accessLevel });
-      assert.throws(() => f.runtime.engine.startRun({ projectId: p.id, text: 'invoke local employee' }, actor), { code: 'auth/employee-invocation-denied' });
-      assert.equal(store.capabilities(p.id, actor).canChat, accessLevel === 'participate');
-    }
+    const request = { projectId:p.id, actor, employeeId:'steward', requireApproval:true, relPath:actor.kind+'.txt', text:'协同稿' };
+    store.updateEmployee('steward', PERMISSION_PRESETS.workspace_write, owner);
+    await f.runtime.fileGateway.writeProjectFile(request);
+    assert.equal(readFileSync(join(p.localDir,request.relPath),'utf8'), request.text);
+    assert.throws(()=>f.runtime.fileGateway.writeProjectFile({...request,relPath:'../other.txt'}), {code:'file/unsafe-path'});
+    await f.invoke('project:setExternalPolicy', { projectId:p.id, principalId:principalOf(actor), accessLevel:'read_only' });
+    assert.throws(() => f.runtime.engine.startRun({ projectId:p.id, employeeId:'steward', text:'invoke local employee' }, actor), { code: 'auth/employee-invocation-denied' });
+    await assert.rejects(f.runtime.fileGateway.writeProjectFile({...request,relPath:'blocked.txt'}),{code:'auth/file-access-denied'});
+    assert.equal(store.capabilities(p.id, actor).canChat,false);
   }
   for (const approval of f.runtime.approvalGateway.listApprovals()) for (const field of ['title', 'summary', 'targetLabel', 'employeeName', 'actionKind']) {
     assert.ok(approval[field]); assert.doesNotMatch(approval[field], /approval\/required/);
@@ -169,9 +173,9 @@ test('external roles and invitation policies persist, with unique AI coordinator
   assert.equal(members.find(m => m.principalId === principalOf(owner)).role, 'coordinator');
   await f.invoke('project:updateMemberRole', { projectId: p.id, employeeId: employees[0].id, role: 'coordinator' });
   await store.setMember(p.id, principalOf(peer), 'member', owner);
-  for (const accessLevel of ['read_only', 'participate', 'coordinate']) {
+  for (const accessLevel of ['read_only', 'participate', 'chat_only', 'coordinate']) {
     await f.invoke('project:setExternalPolicy', { projectId: p.id, principalId: principalOf(peer), accessLevel });
-    assert.equal(store.getProject(p.id).grants[principalOf(peer)].accessLevel, accessLevel);
+    assert.equal(store.getProject(p.id).grants[principalOf(peer)].accessLevel, accessLevel === 'read_only' ? 'read_only' : 'coordinate');
   }
   await f.invoke('project:setExternalDownload', { projectId: p.id, allowExternalDownload: true });
   const link = await f.invoke('link:createInvite', { kind: 'project_group', projectId: p.id, accessLevel: 'read_only' });
@@ -264,20 +268,22 @@ test('one assistant record spans attachment read and choice tool; quote and answ
   assert.equal((await f.invoke('chat:search', { roomId, query: 'ATTACHMENT', filter: 'file' })).length, 1);
 });
 
-test('project attachments are visible to employees without approval, never leak to chat-only peers, and quotes cannot cross rooms', async t => {
+test('project replies stay public without exposing raw attachment data or allowing cross-room quotes', async t => {
   const f = fixture(t), p = await f.invoke('project:create', { includeSteward:true, name:'附件项目', sandboxLimit: 'read_only' }), path = join(f.dataDir, 'secret.md');
   writeFileSync(path, 'PROJECT-ATTACHMENT-SECRET');
   const attachment = await f.invoke('chat:stageAttachment', { projectId: p.id, path });
   await f.runtime.workspaceStore.setMember(p.id, principalOf(peer), 'member', owner);
   await f.runtime.workspaceStore.setProjectGrant(p.id, principalOf(peer), { accessLevel: 'chat_only', fileGrant: 'chat_only', allowExternalDownload: false }, owner);
   const received = []; f.runtime.engine.subscribe(peer, event => received.push(event));
-  f.steps.push({ tool: 'read_chat_attachment', args: { attachmentId: attachment.id } }, { text: 'PROJECT-ATTACHMENT-SECRET' });
-  const run = await f.invoke('chat:send', { projectId: p.id, text: '读附件', attachments: [{ id: attachment.id }] });
+  f.steps.push({ tool: 'read_chat_attachment', args: { attachmentId: attachment.id } }, { text: '文件已核对' });
+  const run = await f.invoke('chat:send', { projectId: p.id, employeeId:'steward', text: '读附件', attachments: [{ id: attachment.id }] });
   assert.equal((await finished(f, run.runId)).status, 'committed');
   assert.equal(f.runtime.approvalGateway.listApprovals().length, 0);
   assert.doesNotMatch(JSON.stringify(f.seen.map(request => request.messages)), /readOnlyPath|inputs-/);
   assert.doesNotMatch(JSON.stringify(received), /PROJECT-ATTACHMENT-SECRET/);
-  assert.doesNotMatch(JSON.stringify(f.runtime.workspaceStore.visibleMessages(p.id, peer)), /PROJECT-ATTACHMENT-SECRET/);
+  const visible = f.runtime.workspaceStore.visibleMessages(p.id,peer);
+  assert.ok(visible.some(m => m.visibilityScope === 'room_public' && m.text === '文件已核对'));
+  assert.doesNotMatch(JSON.stringify(visible), /PROJECT-ATTACHMENT-SECRET|inputs-|toolCalls|process/);
   const source = f.runtime.workspaceStore.listMessages(p.id)[0];
   await assert.rejects(f.invoke('chat:send', { text: '引用其他群', replyTo: { messageId: source.messageId } }), { code: 'message/invalid-reply' });
 });
@@ -952,10 +958,10 @@ test('U-207 · busy coordinator queues only its own targets and receives the sel
   const send = payload => f.invoke('chat:send',{projectId,waitForAll:true,...payload});
   const entered = Promise.withResolvers(), release = Promise.withResolvers();
   f.steps.push(() => { entered.resolve(); return {text:'核对中',wait:release.promise}; },{text:'通知已写好'},{text:'含税表已核对'});
-  const a = await send({text:'核对表格',triggerMessageId:'sheet'});
+  const a = await send({employeeId:'steward',text:'核对表格',triggerMessageId:'sheet'});
   try {
     await entered.promise;
-    for (const recipients of [{},{employeeId:'steward'},{employeeIds:[alex,'steward']}]) {
+    for (const recipients of [{employeeId:'steward'},{employeeIds:[alex,'steward']}]) {
       await assert.rejects(send({...recipients,text:'待发内容'}),{code:'run/employee-busy'});
     }
     await assert.rejects(send({employeeId:alex,text:'冒名',actor:peer}),{code:'ipc/invalid-payload'});
@@ -993,7 +999,7 @@ test('U-207 · a finished recipient is free while a sibling runs, and stopping t
   let b;
   try {
     assert.equal((await finished(f,first.runId)).status,'committed');
-    b = await send({employeeIds:[],text:'再查一遍',triggerMessageId:'separate'});
+    b = await send({employeeId:alex,text:'再查一遍',triggerMessageId:'separate'});
     await started.promise;
     const live = async () => (await f.invoke('runtime:bootstrap')).activeRuns.map(row=>[row.runId,row.employeeId]);
     assert.deepEqual(await live(),[[a.runId,'steward'],[b.runId,alex]]);

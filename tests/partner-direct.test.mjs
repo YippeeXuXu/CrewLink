@@ -124,7 +124,7 @@ test('iroh QUIC on 127.0.0.1 binds desktop identities, synchronizes scoped text 
   }
   const partner = 'human:' + b.identity.nodeId;
   assert.equal(a.store.capabilities(a.projectId,partner).fileGrant, 'read_and_deliver');
-  assert.equal(a.store.capabilities(a.projectId,partner).canInvokeEmployees, false);
+  assert.equal(a.store.capabilities(a.projectId,partner).canInvokeEmployees, true);
   a.send('甲方发言 test-only-secret',{ thinking:'私密思考', process:[{ value:'处理过程' }] });
   a.send('不面向伙伴',{ audience:[owner] });
   a.send('仅本人',{ visibilityScope:'owner_only' });
@@ -135,7 +135,7 @@ test('iroh QUIC on 127.0.0.1 binds desktop identities, synchronizes scoped text 
   await b.call('sync',{ id });
   await b.call('sync',{ id });
   assert.deepEqual(a.events.map(m => m.text), ['乙方发言','员工反馈']);
-  assert.deepEqual(b.events.map(m => m.text), ['甲方发言 [隐藏]', '受限文件']);
+  assert.deepEqual(b.events.map(m => m.text), ['甲方发言 [隐藏]', '受限文件', '附件']);
   assert.equal(a.events[1].authorPrincipalId,'peer:' + b.identity.nodeId + ':steward');
   assert.equal(b.events[0].thinking,'');
   assert.deepEqual(b.events[0].process,[]);
@@ -197,7 +197,7 @@ test('U-213 · 双方依次点名各自管家，接收方只看到已授权的�
   }
 });
 
-test('project file replies send only authorized text and recheck the assignment grant before delivery', { timeout:40000 }, async t => {
+test('project file replies and verified edits are public, private receipts stay local', { timeout:40000 }, async t => {
   const relPath = '报价.txt', hold = Promise.withResolvers();
   const { a, b } = fixture(t, { streamFn:fileReplyStream([
     { name:'read_project_file', args:{ relPath } },
@@ -215,18 +215,14 @@ test('project file replies send only authorized text and recheck the assignment 
   async function report(runId) {
     await until(() => a.runtime.runLedger.getRun(runId)?.status === 'committed');
     const reply = a.store.listMessages(a.projectId).find(row => row.runId === runId);
-    assert.equal(reply.visibilityScope, 'file_read_required');
-    assert.deepEqual(reply.fileIds, [a.projectId]);
+    assert.equal(reply.visibilityScope, 'room_public');
+    assert.deepEqual(reply.fileIds, []);
     assert.ok(reply.audience.includes(partner));
     return reply;
   }
   const first = await b.call('assign', { id, text:'请读取并修订报价', employeeIds:['steward'] });
-  await until(() => a.runtime.approvalGateway.listPendingApprovals().length);
-  const [edit] = a.runtime.approvalGateway.listPendingApprovals();
-  assert.equal(edit.operation, 'file_delivery');
-  assert.equal(edit.runId, first.assigned.runIds[0]);
-  await a.runtime.approvalGateway.decideApproval(edit.id, actor, 'approve_once');
   const reply = await report(first.assigned.runIds[0]);
+  assert.deepEqual(a.runtime.approvalGateway.listPendingApprovals(),[]);
   assert.equal(readFileSync(file, 'utf8'), '修订内容');
   assert.deepEqual(reply.toolCalls.map(call => call.name), ['read_project_file','edit_project_file']);
   assert.match(reply.thinking, /内部核对思路/);
@@ -237,9 +233,9 @@ test('project file replies send only authorized text and recheck the assignment 
   a.send('仅同步这段文字', { ...scoped, replyTo:{ messageId:source.messageId }, process:[{ value:'内部步骤' }] });
   await b.call('sync', { id });
   assert.deepEqual(replies().map(row => row.text), ['核对完成 [隐藏]', '仅同步这段文字']);
+  assert.deepEqual(replies()[0].attachments,[]); // An unmentioned edit is not a group delivery.
   for (const row of replies()) {
     assert.deepEqual(row.fileIds, []);
-    assert.deepEqual(row.attachments, []);
     assert.equal(row.replyTo, null);
     assert.deepEqual(row.toolCalls, []);
     assert.deepEqual(row.process, []);
@@ -252,23 +248,23 @@ test('project file replies send only authorized text and recheck the assignment 
   hold.resolve();
   const pending = await report(second.assigned.runIds[0]);
   assert.equal(pending.text, '降档前生成的结果');
-  await a.call('updateAccess', { inviteId:invite.id, access:'participate' });
+  await a.call('updateAccess', { inviteId:invite.id, access:'read_only' });
   assert.equal(a.store.capabilities(a.projectId,partner).canInvokeEmployees, false);
   a.send('普通公开回复', { authorPrincipalId:'local:steward', role:'assistant' });
   await b.call('resume');
   await b.call('sync', { id });
-  assert.deepEqual(replies().map(row => row.text), ['核对完成 [隐藏]', '仅同步这段文字', '普通公开回复']);
+  assert.deepEqual(replies().map(row => row.text), ['核对完成 [隐藏]', '仅同步这段文字', '降档前生成的结果', '普通公开回复']);
 
-  // A legacy chat-only grant still permits public text, but does not grant file access.
+  // Legacy chat_only is a collaborating member. A private receipt is never public.
   await a.store.setProjectGrant(a.projectId, partner, { accessLevel:'chat_only', fileGrant:'chat_only' }, actor);
-  a.send('无读取授权的文件回复', scoped);
+  a.send('无读取授权的文件回复', { ...scoped, visibilityScope:'owner_only' });
   a.send('普通项目消息');
   await b.call('sync', { id });
   assert.equal(b.events.at(-1).text, '普通项目消息');
   assert.equal(b.events.some(row => row.text === '无读取授权的文件回复'), false);
 });
 
-test('project file replies from a handoff and coordinator summary stay local after downgrade', { timeout:40000 }, async t => {
+test('project file replies from a handoff and coordinator summary remain visible to observers', { timeout:40000 }, async t => {
   const relPath = '核对.txt', hold = Promise.withResolvers(), seen = [];
   const { a, b } = fixture(t, { streamFn:fileReplyStream([
     { name:'delegate_work', args:{employeeId:'checker',task:'请核对文件。'}, wait:hold.promise },
@@ -286,14 +282,14 @@ test('project file replies from a handoff and coordinator summary stay local aft
   await b.call('assign', { id, text:'安排复核并汇总', employeeIds:['steward'] });
   await b.call('pause');
   hold.resolve();
-  const reports = () => a.store.listMessages(a.projectId).filter(row => row.visibilityScope === 'file_read_required');
+  const reports = () => a.store.listMessages(a.projectId).filter(row => ['接力核对结果','协调员汇总结果'].includes(row.text) && row.visibilityScope === 'room_public');
   await until(() => reports().length === 2);
   assert.match(JSON.stringify(seen[2]), /仅供复核的原文/);
   assert.match(JSON.stringify(seen[3]), /接力核对结果/);
   assert.deepEqual(reports().map(row => [row.authorPrincipalId, row.text]),
     [['local:checker','接力核对结果'], ['local:steward','协调员汇总结果']]);
   for (const row of reports()) {
-    assert.deepEqual(row.fileIds, [a.projectId]);
+    assert.deepEqual(row.fileIds, []);
     assert.ok(row.audience.includes('human:' + b.identity.nodeId));
   }
   await a.call('updateAccess', { inviteId:invite.id, access:'read_only' });
@@ -301,7 +297,7 @@ test('project file replies from a handoff and coordinator summary stay local aft
   await b.call('resume');
   await b.call('sync', { id });
   const replies = b.events.filter(row => row.authorPrincipalId.startsWith('peer:'));
-  assert.deepEqual(replies.map(row => row.text), ['@复核员 请核对文件。', '普通公开进度']);
+  assert.deepEqual(replies.map(row => row.text), ['@复核员 请核对文件。','接力核对结果','协调员汇总结果','普通公开进度']);
 });
 
 test('expiry, read-only grants, employee opt-out and rotation are enforced in both profiles', { timeout:40000 }, async t => {
@@ -316,11 +312,11 @@ test('expiry, read-only grants, employee opt-out and rotation are enforced in bo
   assert.deepEqual(state.links[0].employees,[]);
   assert.equal(a.store.capabilities(a.projectId,'human:' + b.identity.nodeId).canChat,false);
   a.send('对方可查看');
-  a.send('员工消息未授权',{ authorPrincipalId:'local:steward', role:'assistant' });
+  a.send('员工公开消息',{ authorPrincipalId:'local:steward', role:'assistant' });
   b.send('本地笔记');
   await b.call('sync',{ id });
   assert.deepEqual(a.events,[]);
-  assert.deepEqual(b.events.map(m => m.text),['对方可查看']);
+  assert.deepEqual(b.events.map(m => m.text),['对方可查看','员工公开消息']);
   assert.equal((await b.call('state')).links[0].canAssign,false);
   await assert.rejects(b.call('assign',{ id, text:'只读不能安排', employeeIds:['steward'] }), { code:'partner/denied' });
   const before = a.identity.nodeId;
@@ -359,7 +355,7 @@ test('leaving clears both active grants, spent slots stay spent and revocation d
   assert.deepEqual((await a.call('state')).links,[]);
 });
 
-test('a multi-party invitation respects each guest’s employee choice and keeps separate invitations apart', { timeout:40000 }, async t => {
+test('different invitations in the same project share human and employee messages without duplicate relays', { timeout:40000 }, async t => {
   const { a, b, profile } = fixture(t);
   const c = profile('丙方'), d = profile('丁方'), other = profile('独立联结');
   const same = await a.invite({ maxUses:3 });
@@ -375,17 +371,17 @@ test('a multi-party invitation respects each guest’s employee choice and keeps
     for (const [side,link] of [[c,careful],[d,open],[other,separate]]) await side.call('sync',{id:link.id});
   }
   assert.deepEqual(a.events.map(e=>e.text),['乙方汇总','员工汇总']);
-  assert.deepEqual(other.events,[]);
+  assert.deepEqual(other.events.map(m=>m.text),d.events.map(m=>m.text));
   assert.equal(d.events.length,2);
   assert.match(d.events[0].text,/乙方.*乙方汇总/);
   assert.match(d.events[1].text,/乙方.*默认管家.*员工汇总/);
-  assert.equal(c.events.length,1);
+  assert.deepEqual(c.events.map(m=>m.text),d.events.map(m=>m.text));
   assert.match(c.events[0].text,/乙方.*乙方汇总/);
   await a.call('revoke',{id:same.id});
   await assert.rejects(b.call('sync',{id:from.id}));
   a.send('保留另一份联结');
   await other.call('sync',{id:separate.id});
-  assert.deepEqual(other.events.map(m=>m.text),['保留另一份联结']);
+  assert.deepEqual(other.events.slice(2).map(m=>m.text),['保留另一份联结']);
 });
 
 test('a coordinate partner arranges every active host employee over real P2P and receives their replies', { timeout:40000 }, async t => {
@@ -444,12 +440,12 @@ test('a brought partner employee with coordinate access can arrange host employe
   assert.ok(!seen[0].tools.some(name => /local|shell|^web_|^mcp_|^crewlink_/.test(name)));
 });
 
-test('coordinate access must be explicitly upgraded and downgrade stops further or waiting assignments', { timeout:40000 }, async t => {
+test('read-only access must be explicitly upgraded and downgrade stops further or waiting assignments', { timeout:40000 }, async t => {
   const gate = {};
   const seen = [], { a, b } = fixture(t, { streamFn:streamed(seen, gate) });
   a.store.createEmployee({ id:'alpha', name:'执行乙', role:'执行人' }, actor);
   await a.store.setMember(a.projectId, 'local:alpha', 'executor', actor);
-  const invite = await a.invite({ access:'participate', employeeIds:['steward'] });
+  const invite = await a.invite({ access:'read_only', employeeIds:['steward'] });
   const joined = await b.join(invite.code);
   assert.equal((await b.call('state')).links[0].canAssign, false);
   await assert.rejects(b.call('assign', { id:joined.id, text:'尚不可安排', employeeIds:['steward'] }), { code:'partner/denied' });
@@ -467,7 +463,7 @@ test('coordinate access must be explicitly upgraded and downgrade stops further 
   assert.equal(a.runtime.runLedger.getRun(assigned.assigned.runIds[0])?.status, 'running');
 
   const hostLink = (await a.call('state')).links[0];
-  await a.call('updateAccess', { linkId:hostLink.id, access:'participate' });
+  await a.call('updateAccess', { linkId:hostLink.id, access:'read_only' });
   assert.equal(a.store.capabilities(a.projectId, 'human:' + b.identity.nodeId).canInvokeEmployees, false);
   await b.call('sync', { id:joined.id });
   assert.equal((await b.call('state')).links[0].canAssign, false);
@@ -572,7 +568,7 @@ test('offline assignments rejected by a downgrade stay rejected after re-grant a
   const seen = [], { a, b } = fixture(t, { streamFn:streamed(seen) });
   const invite = await a.invite({ access:'coordinate' });
   const { id } = await b.join(invite.code);
-  for (const access of ['read_only', 'participate']) {
+  for (const access of ['read_only']) {
     await b.call('pause');
     const { pending, message } = await b.call('assign', { id, text:'离线安排 ' + access, employeeIds:['steward'] });
     assert.equal(pending, true);
@@ -637,22 +633,63 @@ test('an offline employee assignment reports its sender leaving the project inst
   assert.deepEqual(seen, []);
 });
 
-test('large authorized text crosses multiple writes intact, omitted attachments stay local and later messages drain', {timeout:40000},async t=>{
+test('large authorized text crosses multiple writes intact, unavailable attachments retain their name and later messages drain', {timeout:40000},async t=>{
   const {a,b}=fixture(t);
   const invite=await a.invite({maxUses:21});
   const {id}=await b.join(invite.code);
   const long='跨端📝'.repeat(58000);
   a.send(long);
-  a.send('不要同步',{attachments:[{id:'file',name:'不要暴露文件名'}]});
+  a.send('带附件',{attachments:[{id:'file',name:'报价.pdf'}]});
   for(let n=0;n<35;n++) a.send('后续'+n);
   b.send(long);
   await b.call('sync',{id});
   assert.equal(b.events[0].text,long);
   assert.equal(a.events[0].text,long);
-  assert.equal(b.events.length,36);
+  assert.equal(b.events.length,37);
+  assert.equal(b.events[1].attachments[0].name,'报价.pdf');
+  assert.equal(b.events[1].attachments[0].transferStatus,'unavailable');
   assert.equal(b.events.at(-1).text,'后续34');
   const {omitted}= (await a.call('state')).links[0];
-  assert.equal(omitted.length,1);
-  assert.equal(omitted[0].reason,'attachment');
-  assert.doesNotMatch(JSON.stringify(omitted),/不要/);
+  assert.deepEqual(omitted,[]);
+});
+
+test('U-216 · AI 交付按已提交回执传原件，读盘时新文字独立送达，替换原件不得冒充旧版', {timeout:30000}, async t => {
+  const {a,b} = fixture(t,{streamFn:fileReplyStream([
+    {name:'create_deliverable',args:{relPath:'成果.txt',text:'可核验的最终版'}},
+    {text:'请查收交付文件'},
+  ])});
+  const {id} = await b.join((await a.invite()).code);
+  const read = a.runtime.fileGateway.readSharedDelivery.bind(a.runtime.fileGateway);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  t.mock.method(a.runtime.fileGateway,'readSharedDelivery',async input => {
+    entered.resolve(true);
+    await release.promise;
+    return read(input);
+  });
+  const assignment = await b.call('assign',{id,text:'请制作成果',employeeIds:['steward']});
+  await until(()=>a.runtime.runLedger.getRun(assignment.assigned.runIds[0]).status === 'committed');
+  await b.call('sync',{id});
+  const delivery = () => b.store.listMessages(b.projectId).find(m=>m.text.includes('请查收交付文件'));
+  assert.equal(delivery().attachments[0].name,'成果.txt');
+  await entered.promise;
+  try {
+    a.send('读盘期间发言');
+    await b.call('sync',{id});
+    assert.equal(b.events.at(-1).text,'读盘期间发言');
+    assert.equal(delivery().attachments[0].transferStatus,'pending');
+  } finally { release.resolve(); }
+  await until(()=>!delivery().attachments[0].transferStatus);
+  const original = delivery().attachments[0];
+  assert.equal(b.runtime.attachments.readBytes(b.projectId,original.id,actor).data.toString(),'可核验的最终版');
+  await b.restart();
+  await b.call('resume');
+  await b.call('sync',{id});
+  assert.equal(b.runtime.attachments.readBytes(b.projectId,original.id,actor).data.toString(),'可核验的最终版');
+  writeFileSync(join(a.store.getProject(a.projectId).localDir,'deliverables','成果.txt'),'别的版本');
+  await a.store.updateProject(a.projectId,{allowExternalDownload:false},actor);
+  await b.call('sync',{id});
+  assert.throws(()=>b.runtime.attachments.readBytes(b.projectId,original.id,actor),{code:'auth/file-access-denied'});
+  await a.store.updateProject(a.projectId,{allowExternalDownload:true},actor);
+  await b.call('sync',{id});
+  await until(()=>delivery().attachments[0].transferStatus==='unavailable');
 });

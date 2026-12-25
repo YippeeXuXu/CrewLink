@@ -358,7 +358,7 @@ test('helper lists and reads authorized project files in isolation, with repeate
   (await wait())('已复核');
   assert.equal((await run.completion).status,'committed');
   const reply = store.listMessages(projectId).at(-1);
-  assert.equal(reply.visibilityScope,'file_read_required');
+  assert.equal(reply.visibilityScope,'room_public');
   assert.doesNotMatch(JSON.stringify([reply,events]),/核对结果为 861|文件底价/);
   assert.equal(runtime.usageLedger.summary().byModel.find(m=>m.modelId==='fast-mini').requestCount,5);
 });

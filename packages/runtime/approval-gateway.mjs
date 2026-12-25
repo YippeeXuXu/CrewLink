@@ -249,7 +249,9 @@ export class ApprovalGateway {
     const employeeId = actingEmployeeId(actor, input.employeeId) ?? null;
     if (this.#store && employeeId && ['sensitive_read', 'file_delivery'].includes(input.operation)) {
       const policy = this.#store.effectiveEmployeePolicy(employeeId, input.projectId);
-      const decision = fileDecision(policy, input.operation, actor);
+      const requester = actor.kind.startsWith('peer-') && input.operation === 'file_delivery'
+        ? this.#store.capabilities(input.projectId, actor) : undefined;
+      const decision = fileDecision(policy, input.operation, actor, requester);
       if (decision === 'allow' && !input.onceOnly) return { automatic: true };
     }
     const grant = this.listActiveGrants({ projectId: input.projectId, requesterPrincipalId: principalOf(actor) }).find(candidate => {

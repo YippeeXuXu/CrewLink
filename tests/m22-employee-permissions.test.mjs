@@ -125,29 +125,29 @@ test('legacy SQLite and portable policies migrate on read without changing exist
   assert.deepEqual(store.effectiveEmployeePolicy(created.id), presets.workspace_write);
 });
 
-test('legacy external grant aliases retain their original ceiling until the owner explicitly selects a new preset', async t => {
+test('legacy collaboration roles share one preset while restricted observer grants retain their file ceiling', async t => {
   const cases = [
     [{ accessLevel: 'read_only', fileGrant: 'chat_only', allowExternalDownload: true }, { accessLevel: 'view_only', fileGrant: 'chat_only', allowExternalDownload: true }],
     [{ accessLevel: 'read_only', fileGrant: 'chat' }, { accessLevel: 'view_only', fileGrant: 'chat_only', allowExternalDownload: false }],
     [{ accessLevel: 'read_only', fileGrant: 'read_only' }, { accessLevel: 'read_only', fileGrant: 'read_only', allowExternalDownload: false }],
     [{ accessLevel: 'read_only' }, { accessLevel: 'read_only', fileGrant: 'read_only', allowExternalDownload: false }],
     [{ accessLevel: 'read', fileGrant: 'read' }, { accessLevel: 'view_only', fileGrant: 'read_only', allowExternalDownload: false }],
-    [{ accessLevel: 'chat', fileGrant: 'chat' }, { accessLevel: 'chat_only', fileGrant: 'chat_only', allowExternalDownload: false }],
+    [{ accessLevel: 'chat', fileGrant: 'chat' }, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ accessLevel: 'collaborate', fileGrant: 'collaborate' }, { accessLevel: 'same_as_owner', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ accessLevel: 'read_and_deliver', fileGrant: 'read_and_deliver' }, { accessLevel: 'same_as_owner', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ accessLevel: 'view_only', fileGrant: 'read_only' }, { accessLevel: 'view_only', fileGrant: 'read_only', allowExternalDownload: false }],
     [{ accessLevel: 'view_only', fileGrant: 'chat_only' }, { accessLevel: 'view_only', fileGrant: 'chat_only', allowExternalDownload: false }],
     [{ accessLevel: 'view_only', fileGrant: 'read_and_deliver' }, { accessLevel: 'view_only', fileGrant: 'read_only', allowExternalDownload: false }],
-    [{ accessLevel: 'chat_only', fileGrant: 'chat_only' }, { accessLevel: 'chat_only', fileGrant: 'chat_only', allowExternalDownload: false }],
-    [{ accessLevel: 'chat_only' }, { accessLevel: 'chat_only', fileGrant: 'chat_only', allowExternalDownload: false }],
+    [{ accessLevel: 'chat_only', fileGrant: 'chat_only' }, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
+    [{ accessLevel: 'chat_only' }, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ accessLevel: 'same_as_owner' }, { accessLevel: 'same_as_owner', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ accessLevel: 'same_as_owner', fileGrant: 'read_only' }, { accessLevel: 'same_as_owner', fileGrant: 'read_only', allowExternalDownload: false }],
     [{ accessLevel: 'same_as_owner', fileGrant: 'chat_only' }, { accessLevel: 'same_as_owner', fileGrant: 'chat_only', allowExternalDownload: false }],
     [{ accessLevel: 'same_as_owner', fileGrant: 'read_and_deliver' }, { accessLevel: 'same_as_owner', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ fileGrant: 'read_only' }, { accessLevel: 'view_only', fileGrant: 'read_only', allowExternalDownload: false }],
-    [{ fileGrant: 'chat_only' }, { accessLevel: 'chat_only', fileGrant: 'chat_only', allowExternalDownload: false }],
+    [{ fileGrant: 'chat_only' }, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ fileGrant: 'read_and_deliver' }, { accessLevel: 'same_as_owner', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
-    [{ accessLevel: 'participate' }, { accessLevel: 'participate', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
+    [{ accessLevel: 'participate' }, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
     [{ accessLevel: 'coordinate' }, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false }],
   ];
   for (const [input, expected] of cases) assert.deepEqual(normalizeExternalGrant(input), expected, JSON.stringify(input));
@@ -155,7 +155,7 @@ test('legacy external grant aliases retain their original ceiling until the owne
   const readable = patchExternalGrant(legacy, { accessLevel: 'read_only' });
   assert.deepEqual(readable, { accessLevel: 'read_only', fileGrant: 'read_only', allowExternalDownload: false });
   const collaborating = patchExternalGrant(readable, { accessLevel: 'participate' });
-  assert.deepEqual(collaborating, { accessLevel: 'participate', fileGrant: 'read_and_deliver', allowExternalDownload: false });
+  assert.deepEqual(collaborating, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false });
   const arranged = patchExternalGrant(collaborating, { accessLevel: 'coordinate' });
   assert.deepEqual(arranged, { accessLevel: 'coordinate', fileGrant: 'read_and_deliver', allowExternalDownload: false });
   const narrowed = patchExternalGrant(arranged, { accessLevel: 'read_only' });

@@ -37,7 +37,7 @@ function side(t, label, onChanged) {
   };
   const send = (roomId,text,patch = {}) => store.appendMessage({roomId,text,
     visibilityScope:'room_public', audience:store.getProject(roomId).members.map(m => m.principalId),...patch},actor);
-  return {store,routes,call,send,nodeId:identity.nodeId};
+  return {store,routes,call,send,runtime,dataDir,nodeId:identity.nodeId};
 }
 
 test('U-213 · 再次使用项目码带入员工后，双方成员栏与提及列表保留各自同 ID 的员工', async t => {
@@ -62,7 +62,7 @@ test('U-213 · 再次使用项目码带入员工后，双方成员栏与提及�
     assert.equal(project.members.length,4);
     assert.equal(project.members.find(m => m.principalId === id).name,name);
     assert.equal(mentions.find(m => m.id === id).name,name);
-    assert.equal(mentions.find(m => m.id === id).callable,false);
+    assert.equal(mentions.find(m => m.id === id).callable,project === right);
     assert.ok(mentions.some(m => m.id === 'steward'));
   }
 });
@@ -119,7 +119,7 @@ test('U-210 双端工作区与真实协议握手（内存传输）· 预览、�
   assert.equal(roster().length,8);
   assert.equal(roster().some(m => m.principalId === 'local:steward'),false);
   assert.equal(messages().filter(m => m.text.startsWith('学习笔记')).length,40);
-  assert.doesNotMatch(JSON.stringify(messages()),/不可见|资料.pdf|private.txt/);
+  assert.doesNotMatch(JSON.stringify(messages()),/不可见|private.txt/);
   assert.equal(messages().filter(m => m.systemEvent === 'member_joined').length,1);
   await guest.routes.setRemoteEmployees(joined.id,['reader','steward']);
   assert.equal(roster().length,10);
@@ -133,7 +133,8 @@ test('U-210 双端工作区与真实协议握手（内存传输）· 预览、�
   assert.match(JSON.stringify(messages()),/资料.pdf/);
   await host.store.updateProject(roomId,{allowExternalDownload:false},actor);
   await sync();
-  assert.doesNotMatch(JSON.stringify(messages()),/资料.pdf/);
+  assert.match(JSON.stringify(messages()),/资料.pdf/);
+  assert.equal(messages().find(m=>m.attachments.length).attachments[0].transferStatus,'restricted');
   const human = 'human:' + guest.nodeId, peer = 'peer:' + guest.nodeId + ':reader';
   for (const accessLevel of ['coordinate','participate','read_only']) {
     await host.store.updateInviteGrant({linkId:invite.id,accessLevel,shareHistory:false},actor);
@@ -142,10 +143,10 @@ test('U-210 双端工作区与真实协议握手（内存传输）· 预览、�
     const cap = guest.store.capabilities(joined.roomId,owner);
     assert.deepEqual(cap,guest.store.capabilities(joined.roomId,'local:reader'));
     assert.equal(cap.canChat,accessLevel !== 'read_only');
-    assert.equal(cap.canInvokeEmployees,accessLevel === 'coordinate');
+    assert.equal(cap.canInvokeEmployees,accessLevel !== 'read_only');
     assert.equal(cap.allowExternalDownload,false);
-    assert.equal(roster().filter(m => m.assignable).length,accessLevel === 'coordinate' ? 6 : 0);
-    if (accessLevel !== 'coordinate') await assert.rejects(guest.routes.assignRemote(joined.id,
+    assert.equal(roster().filter(m => m.assignable).length,accessLevel !== 'read_only' ? 6 : 0);
+    if (accessLevel === 'read_only') await assert.rejects(guest.routes.assignRemote(joined.id,
       ['peer:' + host.nodeId + ':steward'],'不应执行','reader'));
     guest.send(joined.roomId,'读者发言' + accessLevel,{authorPrincipalId:'local:reader',role:'assistant'});
     await sync();
@@ -289,4 +290,30 @@ test('U-210 工作区联结撤销或移除即断开，另一邀请不能复活�
   await assert.rejects(guest.routes.ensureRemote(after.id));
   assert.equal(guest.store.listJoinedLinks(actor).length,0);
   assert.equal(host.store.capabilities(projectId,'peer:' + guest.nodeId + ':steward').roomIds.length,0);
+});
+
+test('U-216 · 拒绝越界文件名、超限、损坏摘要及跨房间缓存引用',async t => {
+  const {partnerFiles,manifest} = await import('../packages/p2p/partner-attachments.mjs');
+  const {createHash} = await import('node:crypto');
+  const sha256 = createHash('sha256').update('good').digest('hex');
+  const meta = {name:'资料.txt',size:4,sha256};
+  for (const patch of [{name:'../x'},{name:'dir\\x'},{name:'/tmp/x'},{name:'C:secret'},
+    {size:50*1024*1024+1},{size:-1},{sha256:'bad'}])
+    assert.throws(()=>partnerFiles([{...meta,...patch}],true),{code:'auth/file-access-denied'});
+  assert.throws(()=>partnerFiles(Array(31).fill(meta),true));
+  assert.deepEqual(manifest({text:'请查看 `deliverables/资料.txt`',attachments:[],role:'assistant',authorPrincipalId:'local:steward',
+    process:['read_project_file','write_local_file'].map(toolName=>({toolName,result:{details:{...meta,relPath:'deliverables/资料.txt'}}}))},v=>v),[]);
+  const host = side(t,'主机'), guest = side(t,'伙伴');
+  const projectId = host.store.createProject({name:'资料'},actor).id;
+  const link = host.store.createInvite({projectId,kind:'project_group',ticket:await host.routes.ticket()},actor);
+  const joined = await guest.routes.joinRemote(guest.store.invitePayload(link.inviteCode,actor));
+  const doc = await host.runtime.attachments.stageMarkdown(projectId,'good',actor);
+  host.send(projectId,'校验前可见',{attachments:[doc]});
+  t.mock.method(host.runtime.attachments,'partnerBytes',async ()=>Buffer.from('evil'));
+  await guest.call('sync',{id:joined.id});
+  const received = () => guest.store.listMessages(joined.roomId).find(m=>m.text==='校验前可见').attachments[0];
+  for (let i=0;i<150 && received().transferStatus==='pending';i++) await new Promise(r=>setTimeout(r,10));
+  assert.equal(received().transferStatus,'unavailable');
+  assert.throws(()=>guest.runtime.attachments.get(joined.roomId,received().id));
+  assert.throws(()=>host.runtime.attachments.get(joined.roomId,doc.id));
 });

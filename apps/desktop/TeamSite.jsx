@@ -89,7 +89,7 @@ function RevokeLink({link,busy,act}) {
     </div>
   </div>;
 }
-export default function TeamSite() {
+export default function TeamSite({ pageActions = actions => actions } = {}) {
   const [site,setSite]=useState(null), [selected,select]=useState(''), [apps,setApps]=useState([]);
   const [feedback,setFeedback]=useState({}), [error,setError]=useState(''), [busy,setBusy]=useState(false);
   const [messages,setMessages]=useState([]), [draft,setDraft]=useState(''), sendId=useRef(null);
@@ -163,13 +163,13 @@ export default function TeamSite() {
       {error && <div role="alert" className="site-line"><p className="error">{error}</p>
         <button className="text-button" disabled={busy} onClick={()=>act(async()=>{})}>重试</button>
         {!site && <button className="text-button" disabled={busy} onClick={logout}>断开本机连接</button>}</div>}
-      {feedback.message && <div className="site-callout" role="status">{feedback.message}
+      {feedback.message && <div className="site-callout inset-card" role="status">{feedback.message}
         {feedback.link && <div className="site-line"><input value={feedback.link} readOnly aria-label="本次生成的链接或邀请码" onFocus={e=>e.target.select()}/>
           <button className="secondary-button" onClick={async()=>{try{await invoke('clipboard:writeText',{text:feedback.link});setFeedback({...feedback,message:'已复制，请仅发给被授权人。'});}catch(e){setError(errorText(e));}}}>复制</button></div>}</div>}
       {busy && <small role="status">正在连接…</small>}
       {site && !site.connected && <div className="site-login">
         <Icon name="link" size={24}/><h2>连接团队站点 <InfoTip label="站点数据说明" text="本机员工、模型和私聊保留在这台电脑。" /></h2>
-        <form className="site-stack" onSubmit={form(async input=>{
+        <form id="site-login" className="site-stack inset-card inset-body" onSubmit={form(async input=>{
           if(!input.invite) delete input.invite;
           input.remember=input.remember==='on';
           const login=await call('login',input);
@@ -180,64 +180,68 @@ export default function TeamSite() {
           {field('设备名称','device',{defaultValue:'我的办公电脑',maxLength:80})}
           {field('首次加入时填写邀请码','invite',{required:false,maxLength:256,autoComplete:'off'})}
           <label className="site-remember"><input name="remember" type="checkbox"/>在这台电脑上记住登录（使用系统钥匙串）</label>
-          <button className="primary-button" disabled={busy}>连接站点</button>
+          {pageActions(<button form="site-login" className="primary-button" disabled={busy}>连接站点</button>)}
         </form>
       </div>}
       {site?.connected && <>
         <header className="site-line"><div><h2>{site.user.name}</h2><small>{site.url}</small></div>
-          <button className="text-button" disabled={busy} onClick={()=>act(async()=>{})}>刷新</button><button disabled={busy} className="quiet-button" onClick={logout}>断开</button></header>
-        <div className="site-line site-callout"><strong>{site.pending} 条待同步填报</strong>
+          {pageActions(<><button className="text-button" disabled={busy} onClick={()=>act(async()=>{})}>刷新</button><button disabled={busy} className="quiet-button" onClick={logout}>断开</button></>)}</header>
+        <div className="site-line site-callout inset-card"><strong>{site.pending} 条待同步填报</strong>
           <button disabled={busy} className="primary-button" onClick={()=>act(async()=>{
             const r=await call('sync');return {message:'已收件 '+r.received+' 条，冲突 '+r.conflicts+' 条，待核对 '+r.held+' 条。'+(r.more?'仍有未同步的数据。':'')};
           })}>收取填报</button>
           {site.user.admin && <button className="secondary-button" disabled={busy} onClick={()=>act(async()=>({message:'入站邀请码 24 小时内有效，仅可使用一次。',link:(await call('invite',{expiresAt:expires(24)})).invite}))}>邀请成员</button>}
         </div>
         {held.length>0 && <section className="site-stack"><h3>本机待核对</h3>
-          {held.map(item=><PendingForm key={item.seq+'-'+item.version} item={item} busy={busy} act={act}/>)}</section>}
+          <div className="inset-card inset-rows">{held.map(item=><PendingForm key={item.seq+'-'+item.version} item={item} busy={busy} act={act}/>)}</div></section>}
         <div className="site-line"><CustomSelect disabled={busy} aria-label="团队项目" value={project?.id ?? ''} onChange={id => act(async()=>{}, id)}
           placeholder="尚无团队项目" options={site.projects.map(p => ({ value: p.id, label: p.name + ' · ' + (p.ownerId === site.user.id ? '我发起的' : '参与的') }))} />
           <form className="site-line" onSubmit={form(async input=>({projectId:(await call('createProject',input)).id,message:'已创建空白团队项目。'}))}>
             <input aria-label="新项目名称" name="name" required maxLength={100} placeholder="新项目名称"/><button className="secondary-button" disabled={busy}>新建共享项目</button></form>
         </div>
         {project && <>
-          <section className="site-box"><h3>{project.name} <InfoTip label="团队消息范围" text="团队消息只发送给这个共享项目的成员。" /></h3>
-            <div className="site-messages" ref={history}>
-              {earlier && messages.length>0 && <button className="quiet-button" disabled={busy} onClick={older}>查看更早消息</button>}
-              {!messages.length && <p>暂无消息</p>}
-              {messages.map(m=><article key={m.seq}><small>{m.author} · {when(m.createdAt)}</small><p>{m.text}</p></article>)}
+          <section><h3>{project.name} <InfoTip label="团队消息范围" text="团队消息只发送给这个共享项目的成员。" /></h3>
+            <div className="inset-card inset-body">
+              <div className="site-messages" ref={history}>
+                {earlier && messages.length>0 && <button className="quiet-button" disabled={busy} onClick={older}>查看更早消息</button>}
+                {!messages.length && <p>暂无消息</p>}
+                {messages.map(m=><article key={m.seq}><small>{m.author} · {when(m.createdAt)}</small><p>{m.text}</p></article>)}
+              </div>
+              {project.rights.includes('collaborate') && <form className="site-line" onSubmit={e=>{
+                e.preventDefault(); const text=draft.trim(); if(!text)return;
+                sendId.current??=crypto.randomUUID();
+                if(new Blob([JSON.stringify({text,deliveryId:sendId.current,projectId:project.id})]).size>4000000) {
+                  setError('消息超过站点单次请求的 4,000,000 字节，请分段发送。');return;
+                }
+                act(async()=>{await call('send',{text,deliveryId:sendId.current,projectId:project.id});setDraft('');sendId.current=null;});
+              }}><input placeholder="发给团队项目成员" aria-label="团队消息" value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);sendId.current=null;}}/><button disabled={busy || !draft.trim()} className="primary-button">发送</button></form>}
             </div>
-            {project.rights.includes('collaborate') && <form className="site-line" onSubmit={e=>{
-              e.preventDefault(); const text=draft.trim(); if(!text)return;
-              sendId.current??=crypto.randomUUID();
-              if(new Blob([JSON.stringify({text,deliveryId:sendId.current,projectId:project.id})]).size>4000000) {
-                setError('消息超过站点单次请求的 4,000,000 字节，请分段发送。');return;
-              }
-              act(async()=>{await call('send',{text,deliveryId:sendId.current,projectId:project.id});setDraft('');sendId.current=null;});
-            }}><input placeholder="发给团队项目成员" aria-label="团队消息" value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);sendId.current=null;}}/><button disabled={busy || !draft.trim()} className="primary-button">发送</button></form>}
           </section>
-          {owned && others.length>0 && <details className="site-box"><summary>项目成员权限</summary><form className="site-line" onSubmit={form(async ({userId,right})=>{
-            await call('grant',{projectId:project.id,userId,rights:right?right.split(','):[]});return {message:right?'成员权限已更新。':'已撤销项目权限。'};
-          })}>
-            <CustomSelect aria-label="成员" name="userId" options={others.map(m => ({ value: m.id, label: m.name }))} />
-            <CustomSelect aria-label="项目权限" name="right" options={[
-              { value: 'view', label: '仅查看' }, { value: 'collaborate', label: '查看并协作' },
-              { value: 'collaborate,download', label: '协作和下载' }, { value: '', label: '撤销权限' }]} />
-            <button disabled={busy} className="secondary-button">应用权限</button>
-          </form></details>}
-          {owned && <details key={project.id} className="site-box"><summary>发布授权网页</summary><Sharing project={project} members={others} apps={apps} act={act} busy={busy}/></details>}
-          {site.links.filter(link=>link.projectId===project.id).map(link=><article className="site-box" key={link.id}>
-            <strong>{link.title} · {actionLabels[link.access]}</strong><p>{link.reporter} · {when(link.expiresAt)} 失效</p>
-            <div className="site-line">
-              {link.local && link.access==='view' && <button disabled={busy} className="text-button" onClick={()=>act(async()=>{const {count}=await call('refresh',{id:link.id});return {message:'已更新网页快照，共 '+count+' 条记录。'};})}>更新快照</button>}
-              {link.access==='comment' && <button disabled={busy} className="text-button" onClick={()=>act(async()=>setComments({...await call('comments',{id:link.id,after:0}),id:link.id}))}>读取批注</button>}
-              <RevokeLink link={link} busy={busy} act={act}/>
-            </div>
-            {comments?.id===link.id && comments.more && <button className="text-button" disabled={busy} onClick={()=>act(async()=>{
-              const page=await call('comments',{id:link.id,after:comments.comments.at(-1).seq});
-              setComments({id:link.id,more:page.more,comments:[...comments.comments,...page.comments]});
-            })}>加载更多批注</button>}
-            {comments?.id===link.id && (!comments.comments.length?<p>暂无批注。</p>:comments.comments.map(c=><p key={c.seq}>{c.reporter} · {c.anchor} · {c.text}</p>))}
-          </article>)}
+          <div className="inset-card inset-rows">
+            {owned && others.length>0 && <details className="site-box"><summary>项目成员权限</summary><form className="site-line" onSubmit={form(async ({userId,right})=>{
+              await call('grant',{projectId:project.id,userId,rights:right?right.split(','):[]});return {message:right?'成员权限已更新。':'已撤销项目权限。'};
+            })}>
+              <CustomSelect aria-label="成员" name="userId" options={others.map(m => ({ value: m.id, label: m.name }))} />
+              <CustomSelect aria-label="项目权限" name="right" options={[
+                { value: 'view', label: '仅查看' }, { value: 'collaborate', label: '查看并协作' },
+                { value: 'collaborate,download', label: '协作和下载' }, { value: '', label: '撤销权限' }]} />
+              <button disabled={busy} className="secondary-button">应用权限</button>
+            </form></details>}
+            {owned && <details key={project.id} className="site-box"><summary>发布授权网页</summary><Sharing project={project} members={others} apps={apps} act={act} busy={busy}/></details>}
+            {site.links.filter(link=>link.projectId===project.id).map(link=><article className="site-box" key={link.id}>
+              <strong>{link.title} · {actionLabels[link.access]}</strong><p>{link.reporter} · {when(link.expiresAt)} 失效</p>
+              <div className="site-line">
+                {link.local && link.access==='view' && <button disabled={busy} className="text-button" onClick={()=>act(async()=>{const {count}=await call('refresh',{id:link.id});return {message:'已更新网页快照，共 '+count+' 条记录。'};})}>更新快照</button>}
+                {link.access==='comment' && <button disabled={busy} className="text-button" onClick={()=>act(async()=>setComments({...await call('comments',{id:link.id,after:0}),id:link.id}))}>读取批注</button>}
+                <RevokeLink link={link} busy={busy} act={act}/>
+              </div>
+              {comments?.id===link.id && comments.more && <button className="text-button" disabled={busy} onClick={()=>act(async()=>{
+                const page=await call('comments',{id:link.id,after:comments.comments.at(-1).seq});
+                setComments({id:link.id,more:page.more,comments:[...comments.comments,...page.comments]});
+              })}>加载更多批注</button>}
+              {comments?.id===link.id && (!comments.comments.length?<p>暂无批注。</p>:comments.comments.map(c=><p key={c.seq}>{c.reporter} · {c.anchor} · {c.text}</p>))}
+            </article>)}
+          </div>
         </>}
       </>}
     </div>

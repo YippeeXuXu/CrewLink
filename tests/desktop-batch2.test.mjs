@@ -328,7 +328,7 @@ test('Batch 2 UI SSR renders skill cards, direct model selection and network car
     const visible = html.replace(/<[^>]*>/g, '');
     assert.doesNotMatch(visible, /round_robin|complexity_split|p2p_only|domain_preferred|shareableExternal|providerAccountId/);
   }
-  assert.doesNotMatch(markup[0], /模型组合|模型组|保存全局默认|provider-mark/); assert.match(markup[0], /默认思考强度/);
+  assert.doesNotMatch(markup[0], /模型组合|模型组|保存全局默认|provider-mark/); assert.match(markup[0], /默认模型/); assert.doesNotMatch(markup[0], /默认回答深度/);
   assert.match(markup[1], /更多技能操作/); assert.match(markup[3], /网络与自有服务器/); assert.doesNotMatch(markup[4], /会用的技能|技能调用方式/);
 });
 
@@ -451,7 +451,7 @@ test('U-116 · steward batch confirms a fresh plan and denies self, untrusted, e
   assert.deepEqual(await execute({ confirmSetup: () => ({ selectedIds: ['decline'] }) }), { status: 'declined' });
   assert.deepEqual(employees(), before);
   const receipt = await execute({ confirmSetup: prompt => {
-    assert.match(prompt.question, /ana.*faye.*\n.*自动代审/);
+    assert.match(prompt.question, /ana.*faye.*\n.*智能把关/);
     return yes;
   } });
   assert.equal(receipt.count,6);

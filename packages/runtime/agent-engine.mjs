@@ -19,6 +19,7 @@ import { capabilityDefinitions, capabilityTools, CAPABILITY_NAMES, isWriteCapabi
 import { OFFICE_REQUEST_SCHEMA, prepareOfficeDeliverable } from './delivery-office.mjs';
 import { officeTools, officeDefinitions } from './office-tools.mjs';
 import { submittedLinks } from './public-material.mjs';
+import { publicText } from './partner-public.mjs';
 import { choiceRows } from '../shared/choice.js';
 import { CHOICE_PARAMETERS } from './chat-interactions.mjs';
 import { ATTACHMENT_PREVIEW_CHARS, messageContext } from './chat-attachments.mjs';
@@ -380,28 +381,44 @@ export class AgentEngine {
     return { cap, audience: audience.map(x => x.principal) };
   }
   #event(ctx, data) {
-    const current = this.#scope(ctx);
-    const scoped = ctx.tainted;
-    const audience = scoped ? current.audience.filter(x => ctx.allowedAudience.includes(x) && this.#store.capabilities(ctx.projectId, x).fileGrant !== 'chat_only') : ctx.publicAudience.filter(x => !ctx.projectId || this.#store.capabilities(ctx.projectId, x).roomIds.includes(ctx.roomId));
+    this.#scope(ctx);
+    // A token, tool result or thought can never be redacted safely in isolation.
+    // Only the completed message goes through the public room projection.
+    const audience = ctx.publicAudience.filter(id => id.startsWith('local-owner:'));
     const chain = this.#chains.get(ctx.chainRootId);
     const progress = chain && ctx.projectId ? { chainRootId:ctx.chainRootId, steps:ctx.steps, paused:Boolean(chain.paused), rootEmployeeIds:ctx.rootEmployeeIds } : undefined;
-    const event = { ...data, chainRootId:ctx.chainRootId, rootEmployeeIds:ctx.rootEmployeeIds, ...(progress ? {chain:progress} : {}), startedAt: ctx.startedAt, employeeId: ctx.employeeId, employeeName: this.#store.getEmployee(ctx.employeeId)?.name, runId: ctx.runId, roomId: ctx.roomId, visibilityScope: scoped ? 'file_read_required' : 'room_public', audience, fileIds: scoped ? [ctx.projectId] : [] };
-    for (const entry of this.#listeners) if (audience.includes(principalOf(entry.actor))) {
-      if (data.type === 'approval_required' && entry.actor.kind !== 'local-owner') continue;
+    const event = { ...data, chainRootId:ctx.chainRootId, rootEmployeeIds:ctx.rootEmployeeIds, ...(progress ? {chain:progress} : {}), startedAt: ctx.startedAt, employeeId: ctx.employeeId, employeeName: this.#store.getEmployee(ctx.employeeId)?.name, runId: ctx.runId, roomId: ctx.roomId, visibilityScope: 'owner_only', audience, fileIds: [] };
+    for (const entry of this.#listeners) if (entry.actor.kind === 'local-owner' && audience.includes(principalOf(entry.actor))) {
       try {
-        const payload = structuredClone(event);
-        if (entry.actor.kind !== 'local-owner') delete payload.contextTrace;
-        entry.listener(payload);
+        entry.listener(structuredClone(event));
       } catch { /* A UI consumer cannot fail the durable run. */ }
     }
   }
+  #attachmentReader(ctx, cap) {
+    if (!ctx.projectId) return () => true;
+    const principal = principalOf(ctx.actor);
+    const current = this.#store.capabilities(ctx.projectId,ctx.actor);
+    // Joined members can use their room cache, never the mirror's disk root.
+    if (this.#store.getProject(ctx.projectId)?.joinedLinkId)
+      return source => current.canChat && (source.authorPrincipalId === principal || current.allowExternalDownload);
+    if (!cap.fileIds.includes(ctx.projectId) || cap.fileGrant === 'chat_only') return () => false;
+    if (ctx.actor.kind.startsWith('peer-') && !current.allowExternalDownload)
+      return source => source.authorPrincipalId === principal && source.messageId === ctx.origin;
+    return () => true;
+  }
   #visible(ctx, items, cap) {
     const principal = principalOf(ctx.actor);
-    const hideAttachments = ctx.actor.kind.startsWith('peer-') &&
-      !this.#store.capabilities(ctx.projectId,ctx.actor).allowExternalDownload;
-    return filterVisibleItems(items.filter(x => x.role !== 'system' && !(hideAttachments && x.attachments?.length) && Array.isArray(x.audience) && x.audience.includes(principal)
+    const canRead = this.#attachmentReader(ctx,cap);
+    return filterVisibleItems(items.filter(x => x.role !== 'system' && Array.isArray(x.audience) && x.audience.includes(principal)
       && (!ctx.projectId || !x.attachments?.length || x.audience.includes('local:' + ctx.employeeId)))
-      .map(x => ({ ...x, visibility: visibilityScopeOf(x) })), cap);
+      .map(x => {
+        const hidden = x.attachments?.length && !canRead(x);
+        // External prompts must not reconstruct private choice answers or
+        // unredacted quotations from a local process record.
+        const peer = ctx.actor.kind.startsWith('peer-');
+        return { ...x, ...(peer && {text:publicText(x.text),replyTo:null,process:[]}),
+          ...(hidden && {attachments:[]}), visibility:visibilityScopeOf(x) };
+      }), cap);
   }
   #activity(ctx, phase, detail, extra) {
     if (ctx.side) return;
@@ -493,7 +510,7 @@ export class AgentEngine {
     if (name === 'assign_partner') {
       this.#scope(ctx);
       if (!this.#assignPartner || !ctx.projectId || !this.#store.getProject(ctx.projectId)?.joinedLinkId ||
-          ctx.actor.kind !== 'local-owner' || ctx.cancelled || ctx.uncertain || ctx.tainted || ctx.agent?.signal?.aborted ||
+          ctx.actor.kind !== 'local-owner' || ctx.cancelled || ctx.uncertain || ctx.usesProjectFiles || ctx.agent?.signal?.aborted ||
           !this.#store.capabilities(ctx.projectId,'local:' + ctx.employeeId).canInvokeEmployees)
         throw new CrewLinkError('auth/tool-denied');
       return;
@@ -523,7 +540,7 @@ export class AgentEngine {
       if (!capabilityDefinitions(ctx,this.#office(ctx)).some(t=>t.name===name)) throw new CrewLinkError('auth/tool-denied');
       if (ctx.projectId && !isPublicWeb(name)) {
         if (cap.fileGrant === 'chat_only' || !cap.fileIds.includes(ctx.projectId) || (isWriteCapability(name) && cap.fileGrant !== 'read_and_deliver')) throw new CrewLinkError('auth/tool-denied');
-        ctx.tainted = true;
+        ctx.usesProjectFiles = true;
         ctx.allowedAudience = ctx.allowedAudience.filter(x => audience.includes(x));
       }
       return cap;
@@ -544,9 +561,8 @@ export class AgentEngine {
     }
     if (['read_chat_attachment', 'read_skill', 'ask_user_choice'].includes(name)) {
       const {cap} = this.#scope(ctx);
-      if (name === 'read_chat_attachment' && ctx.projectId &&
-          (cap.fileGrant === 'chat_only' || !cap.fileIds.includes(ctx.projectId) ||
-           (ctx.actor.kind.startsWith('peer-') && !this.#store.capabilities(ctx.projectId,ctx.actor).allowExternalDownload)))
+      if (name === 'read_chat_attachment' && ctx.projectId && !this.#store.getProject(ctx.projectId)?.joinedLinkId &&
+          (cap.fileGrant === 'chat_only' || !cap.fileIds.includes(ctx.projectId)))
         throw new CrewLinkError('auth/file-access-denied');
       if (ctx.cancelled || ctx.uncertain) throw new CrewLinkError('run/cancelled');
       if (name === 'ask_user_choice') requireOwner(ctx.actor);
@@ -563,7 +579,7 @@ export class AgentEngine {
     if (!this.#canExposeProjectTool(ctx, cap, employee, name)) throw new CrewLinkError('auth/tool-denied');
     if (ctx.uncertain) throw new CrewLinkError('run/outcome-unknown');
     if (ctx.cancelled || ctx.agent?.signal?.aborted) throw new CrewLinkError('run/cancelled');
-    ctx.tainted = true; ctx.allowedAudience = ctx.allowedAudience.filter(x => audience.includes(x));
+    ctx.usesProjectFiles = true; ctx.allowedAudience = ctx.allowedAudience.filter(x => audience.includes(x));
     return cap;
   }
   #tools(ctx) {
@@ -647,7 +663,11 @@ export class AgentEngine {
             if (deniedWrites.has(writeTarget)) throw new CrewLinkError('approval/denied');
             // Project tools share the local approval boundary, including after a public read.
             const policy = this.#store.effectiveEmployeePolicy(ctx.employeeId,ctx.projectId);
-            if (policy.reviewer === 'auto_review') {
+            // A verified partner may use only scoped project tools. Do not
+            // submit their content to a reviewer or auto-commit credentials.
+            if (ctx.actor.kind.startsWith('peer-')) {
+              if (sensitiveReviewInput(undefined,args)) throw new CrewLinkError('auth/tool-denied');
+            } else if (policy.reviewer === 'auto_review') {
               const external = this.#isExternal(ctx) || ctx.foreignSource;
               const replaceOriginal = name === 'write_project_file' && args.expectedSha256 !== undefined;
               const sensitive = sensitiveReviewInput(ctx.ownerTask,args);
@@ -756,7 +776,8 @@ export class AgentEngine {
         // the rest of the sender's history, quoted messages or private drafts.
         const shared = row => internal && row.groupUpload && row.authorPrincipalId === project.ownerPrincipalId;
         const sources = this.#store.listMessages(ctx.roomId).filter(row => row.attachments?.length);
-        const permitted = filterVisibleItems(sources.filter(row => row.audience.includes(principalOf(ctx.actor)) &&
+        const canRead = this.#attachmentReader(ctx,cap);
+        const permitted = filterVisibleItems(sources.filter(row => canRead(row) && row.audience.includes(principalOf(ctx.actor)) &&
           (!project || row.audience.includes('local:' + ctx.employeeId) || shared(row)))
           .map(row=>({...row,visibility:visibilityScopeOf(row)})),cap).reverse();
         const restrict = source => {
@@ -764,7 +785,7 @@ export class AgentEngine {
           const accepts = principal => source.audience.includes(principal) || (shared(source) && principal.startsWith('local:'));
           ctx.allowedAudience = ctx.allowedAudience.filter(accepts);
           ctx.publicAudience = ctx.publicAudience.filter(accepts);
-          if (project) ctx.tainted = true;
+          if (project && !project.joinedLinkId) ctx.usesProjectFiles = true;
         };
         if (attachmentId === undefined) {
           const entries = permitted.flatMap(source => source.attachments.map(file=>({source,file})));
@@ -787,6 +808,7 @@ export class AgentEngine {
         const result = await this.#attachments.readPage(ctx.roomId,attachmentId,offset,limit,archiveEntry);
         const readOnlyPath = !helper && ctx.attachmentInputs ? await ctx.attachmentInputs.provide(attachmentId).catch(() => undefined) : undefined;
         this.#authorizeTool(ctx, 'read_chat_attachment');
+        if (!this.#attachmentReader(ctx,this.#scope(ctx).cap)(source)) throw new CrewLinkError('auth/file-access-denied');
         return { content: [{ type: 'text', text: JSON.stringify({ ...result, readOnlyPath }) }], details: result };
       },
     });
@@ -919,7 +941,12 @@ export class AgentEngine {
     if (ctx.checkAutoMemory) return ctx.checkAutoMemory();
     if (ctx.checkPrompt) return ctx.checkPrompt();
     const {cap} = this.#scope(ctx);
-    if (ctx.tainted && (cap.fileGrant === 'chat_only' || !cap.fileIds.includes(ctx.projectId)))
+    if (ctx.attachmentSources?.size) {
+      const canRead = this.#attachmentReader(ctx,cap);
+      for (const source of ctx.attachmentSources.values()) if (!canRead(source))
+        throw new CrewLinkError('auth/context-revoked');
+    }
+    if (ctx.usesProjectFiles && (cap.fileGrant === 'chat_only' || !cap.fileIds.includes(ctx.projectId)))
       throw new CrewLinkError('auth/context-revoked');
     const evidence = ctx.compacting ?? ctx.checkpoint;
     ctx.compacting?.checkDestination();
@@ -1173,7 +1200,7 @@ export class AgentEngine {
     const selected=this.discussionSources(input,actor);
     const employee=this.#store.getEmployee(employeeId);
     const ctx={roomId,actor,employeeId,projectId:this.#store.getProject(roomId)?.id ?? null,side:true,
-      tainted:selected.some(row=>row.visibilityScope==='file_read_required'),onModel,runId:'discussion:'+randomUUID()};
+      usesProjectFiles:selected.some(row=>row.visibilityScope==='file_read_required'),onModel,runId:'discussion:'+randomUUID()};
     const selection=model ? this.#store.requiredModel(model) : this.#store.resolveEmployeeModel(employee);
     const records=selected.map(row=>({source:row.authorLabel,body:messageContext({text:row.text,attachments:row.attachments})}));
     const prompt=JSON.stringify({selected:records,history,question:text});
@@ -1214,7 +1241,7 @@ export class AgentEngine {
         const settled = await Promise.allSettled(questions.map(question => {
           const side = {
             actor:ctx.actor, roomId:ctx.roomId, employeeId:ctx.employeeId, projectId:ctx.projectId, ceiling:ctx.ceiling,
-            get tainted() { return ctx.tainted; }, side:true, helperRun:true, recheck:validate, runId:'helper:'+randomUUID(),
+            get usesProjectFiles() { return ctx.usesProjectFiles; }, side:true, helperRun:true, recheck:validate, runId:'helper:'+randomUUID(),
           };
           // Neither a sibling question nor the primary can spend this reader's window.
           const check = Object.assign(() => validate(), {readBudgetChars:() => side.readBudgetChars()});
@@ -1342,7 +1369,7 @@ export class AgentEngine {
       scope:this.#knowledge.checkpointScope(ctx),
       sources:[...(previous?.sources ?? []),...sources],
       references:[...new Map([...(previous?.references ?? []),...(ctx.knowledgeReferences ?? [])].map(row=>[row.id,row])).values()],
-      tainted:Boolean(previous?.tainted || ctx.tainted || sources.some(row=>row.visibilityScope === 'file_read_required')),
+      tainted:Boolean(previous?.tainted || ctx.usesProjectFiles || sources.some(row=>row.visibilityScope === 'file_read_required')),
     };
     const {phase,detail} = ctx;
     // A user may withdraw the destination between segments or while a reply is in flight.
@@ -1491,7 +1518,7 @@ export class AgentEngine {
       rows.push({成员:member.employeeName,状态:({failed:'失败',cancelled:'取消',succeeded:'成功',outcome_unknown:'结果待核实，请勿重做'})[member.status],
         回复:visible ? member.summary : '',交付文件:visible ? member.files : []});
       if (visible) {
-        ctx.tainted ||= message.visibilityScope === 'file_read_required';
+        ctx.usesProjectFiles ||= message.visibilityScope === 'file_read_required';
         ctx.allowedAudience = ctx.allowedAudience.filter(id=>message.audience.includes(id));
         ctx.publicAudience = ctx.publicAudience.filter(id=>message.audience.includes(id));
       }
@@ -1515,7 +1542,7 @@ export class AgentEngine {
     if (!assignment || assignment.roomId !== projectId) throw new CrewLinkError('schedule/target');
     const parent = {actor,projectId,roomId:projectId,employeeId:lead.employeeId,runId:lead.runId,
       hops:0,steps:[lead.employeeId],origin:lead.triggerMessageId,chainRootId,
-      publicAudience:assignment.audience,allowedAudience:assignment.audience,tainted:assignment.visibilityScope==='file_read_required'};
+      publicAudience:assignment.audience,allowedAudience:assignment.audience,usesProjectFiles:assignment.visibilityScope==='file_read_required'};
     parent.ceiling = this.#scope(parent).cap;
     if (lead.role==='lead' && !this.#isCoordinator(parent)) throw new CrewLinkError('schedule/target');
     const workers = retryMembers.filter(row=>row.role==='member').map(row=>{
@@ -1583,7 +1610,6 @@ export class AgentEngine {
     if (this.#closed) throw new CrewLinkError('runtime/closed');
     if (input.kind === 'peer_dm' || input.roomId || input.dmRoomId) throw new CrewLinkError('chat/peer-dm-not-agent');
     if (!input.projectId || input.vision) throw new CrewLinkError('chat/invalid-room');
-    if (typeof input.text !== 'string' || (!input.text.trim() && !input.attachments?.length)) throw new TypeError('Prompt text required');
     const requested = [...new Set((input.employeeIds ?? []).filter(id => typeof id === 'string' && id.trim()))];
     if (!requested.length) throw new CrewLinkError('employee/not-found');
     const triggerMessageId = input.triggerMessageId ?? randomUUID();
@@ -1604,7 +1630,7 @@ export class AgentEngine {
     assertExplicitCaller(actor);
     if (this.#closed) throw new CrewLinkError('runtime/closed');
     if (input.kind === 'peer_dm' || input.roomId || input.dmRoomId) throw new CrewLinkError('chat/peer-dm-not-agent');
-    if (typeof input.text !== 'string' || (!input.text.trim() && !input.attachments?.length)) throw new TypeError('Prompt text required');
+    if (typeof input.text !== 'string') throw new TypeError('Prompt text required');
     const projectId = input.projectId ?? null;
     const employeeId = input.employeeId ?? (projectId ? this.#store.defaultProjectEmployee(projectId) : 'steward');
     if (!employeeId) throw new CrewLinkError('employee/not-found');
@@ -1612,11 +1638,11 @@ export class AgentEngine {
     const lightMode = this.#audit?.config.lightMode;
     if (kickoff && parent) {
       const {cap} = this.#scope(parent);
-      if (!kickoff.audience.includes('local:'+employeeId) || ((parent.tainted || kickoff.visibilityScope==='file_read_required') && !cap.fileIds.includes(projectId)))
+      if (!kickoff.audience.includes('local:'+employeeId) || ((parent.usesProjectFiles || parent.tainted || kickoff.visibilityScope==='file_read_required') && !cap.fileIds.includes(projectId)))
         throw new CrewLinkError('auth/context-revoked');
     }
     const ctx = { startedAt:Date.now(), sources:new Map(), deliveryFiles:new Map(), setupState:{}, actor: structuredClone(actor), employeeId, projectId, roomId, summary:input.summary, sourceId:kickoff?.messageId ?? input.triggerMessageId, hops: input.summary ? parent.hops : parent ? parent.hops + 1 : 0,
-      autoHandoff: Boolean(projectId && parent && kickoff), ceiling: parent?.ceiling, tainted: false };
+      autoHandoff: Boolean(projectId && parent && kickoff), ceiling: parent?.ceiling, usesProjectFiles: false };
     if (input.inbox) {
       const {inbox} = input;
       Object.assign(ctx,{inbox,delegationId:inbox.id,assignmentId:inbox.assignmentId,delegationReadOnly:inbox.readOnly,
@@ -1675,23 +1701,22 @@ export class AgentEngine {
     // A direct upload and its original responses may predate an employee.
     // Keep those old messages out of automatic recall for a fresh assignment
     // without discarding unrelated history or broadening any quoted message.
-    let automaticHistory = visibleHistory;
+    let automaticHistory = this.#isExternal(ctx) ? visibleHistory.filter(row=>row.visibilityScope !== 'owner_only') : visibleHistory;
     if (projectId && actor.kind === 'local-owner' && !input.replyTo && !input.forwarded && !parent?.foreignSource) {
       const priorUploads = new Set(batch.history.filter(row=>row.groupUpload &&
         audience.some(id=>id.startsWith('local:') && !row.audience.includes(id))).map(row=>row.messageId));
-      if (priorUploads.size) automaticHistory = visibleHistory.filter(row=>
+      if (priorUploads.size) automaticHistory = automaticHistory.filter(row=>
         !priorUploads.has(row.messageId) && !priorUploads.has(row.originMessageId));
     }
     // Before recall and checkpoint selection, omit old public conversation
     // outside the current partners' audience. Keep file provenance, explicit
     // quotes and scoped drafts so they still constrain replies and handoffs.
-    if (projectId && actor.kind === 'local-owner' && !parent && !input.forwarded &&
-        !input.resume && !input.revision && !attachments.length) {
-      const partners = ctx.publicAudience.filter(id => id.startsWith('human:'));
+    if (projectId && !input.forwarded && !input.resume) {
+      const partners = ctx.publicAudience.filter(id => /^(human|peer):/.test(id));
       if (partners.length) {
-        const localOwner = principalOf(actor);
+        const localOwner = this.#store.getProject(projectId).ownerPrincipalId;
         automaticHistory = automaticHistory.filter(row =>
-          row.visibilityScope !== 'room_public' || row.fileIds?.length || row.attachments?.length ||
+          row.visibilityScope !== 'room_public' || row.fileIds?.length ||
           row.messageId === input.replyTo?.messageId ||
           (row.roomBroadcast === false && row.role === 'user' && row.authorPrincipalId === localOwner && !row.replyTo) ||
           partners.every(id => row.audience.includes(id)));
@@ -1707,6 +1732,21 @@ export class AgentEngine {
     const triggerMessageId = input.triggerMessageId ?? randomUUID();
     const trigger = this.#store.getMessage(triggerMessageId);
     if (trigger && (trigger.roomId !== roomId || trigger.text !== input.text || trigger.authorPrincipalId !== (kickoff?.authorPrincipalId ?? principalOf(actor)) || trigger.role !== (kickoff ? 'assistant' : 'user'))) throw new CrewLinkError('message/trigger-conflict');
+    // A peer cannot supply an attachment ID. Use only the verified, local
+    // copies linked to this authenticated assignment in the same room.
+    if (!kickoff && actor.kind.startsWith('peer-') && trigger?.attachments?.length) {
+      ctx.origin = triggerMessageId;
+      if (trigger.visibilityScope !== 'room_public' || !trigger.audience.includes(principalOf(actor)) ||
+          !trigger.audience.includes('local:'+employeeId) || !this.#attachmentReader(ctx,cap)(trigger))
+        throw new CrewLinkError('auth/file-access-denied');
+      for (const attachment of trigger.attachments) {
+        if (attachment.transferStatus) continue;
+        const stored = this.#attachments.get(roomId, attachment.id);
+        if (stored.sha256 !== attachment.sha256) throw new CrewLinkError('attachment/content-changed');
+        attachments.push(stored);
+      }
+    }
+    if (!input.text.trim() && !attachments.length) throw new TypeError('Prompt text required');
     const quoted = input.replyTo ? visibleHistory.find(message => message.messageId === input.replyTo.messageId) : null;
     if (input.replyTo && !quoted) throw new CrewLinkError('message/invalid-reply');
     ctx.foreignSource = parent?.foreignSource || input.fromCompanion || input.forwarded ||
@@ -1727,7 +1767,11 @@ export class AgentEngine {
         (principal.startsWith('local:') && item.groupUpload && ctx.attachmentSources?.has(item.messageId) && actor.kind === 'local-owner' && !ctx.foreignSource));
       scope.allowedAudience = scope.allowedAudience.filter(visible);
       scope.publicAudience = scope.publicAudience.filter(visible);
-      scope.tainted ||= items.some(item => item.visibilityScope === 'file_read_required');
+      scope.usesProjectFiles ||= items.some(item => item.visibilityScope === 'file_read_required');
+      if (scope === ctx && projectId && (actor.kind.startsWith('peer-') || this.#store.getProject(projectId).joinedLinkId)) {
+        for (const item of items) if (item.attachments?.length)
+          (ctx.attachmentSources ??= new Map()).set(item.messageId,item);
+      }
     };
     if (parent) ctx.allowedAudience = audience.filter(principal => parent.allowedAudience.includes(principal));
     ctx.revisionOf = parent?.revisionOf;
@@ -1738,13 +1782,14 @@ export class AgentEngine {
         throw new CrewLinkError('auth/file-access-denied');
       if (projectId && input.delivery?.kind === 'project-file') ctx.returnReference = input.revision;
     }
-    ctx.tainted = Boolean(parent?.tainted || kickoff?.visibilityScope==='file_read_required' || (projectId && (attachments.length || input.revision)));
+    ctx.usesProjectFiles = Boolean(parent?.usesProjectFiles || parent?.tainted || kickoff?.visibilityScope==='file_read_required' ||
+      (projectId && !this.#store.getProject(projectId).joinedLinkId && (attachments.length || input.revision)));
     if (parent && kickoff) restrictAudience([kickoff]);
     if (input.resume) restrictAudience([this.#store.getMessage(input.triggerMessageId),...input.resume.updates]);
     if (quoted) restrictAudience([quoted]);
     if (ctx.checkpoint) {
       restrictAudience(ctx.checkpoint.sources);
-      ctx.tainted ||= ctx.checkpoint.tainted;
+      ctx.usesProjectFiles ||= ctx.checkpoint.tainted;
     }
     let images;
     if (input.vision) {
@@ -1757,7 +1802,7 @@ export class AgentEngine {
       ctx.vision=true;
       binding.model.input = ['text','image'];
     }
-    if (ctx.tainted && projectId) ctx.allowedAudience = ctx.allowedAudience.filter(principal => this.#store.capabilities(projectId, principal).fileGrant !== 'chat_only');
+    if (ctx.usesProjectFiles && projectId) ctx.allowedAudience = ctx.allowedAudience.filter(principal => this.#store.capabilities(projectId, principal).fileGrant !== 'chat_only');
     ctx.externalOrigin = external;
     ctx.delegationRoot = projectId ? this.#store.getProject(projectId)?.localDir : undefined;
     return { ctx, input, parent, kickoff, triggerMessageId, employee, binding, config, external, knowledge, restrictAudience,
@@ -1780,9 +1825,12 @@ export class AgentEngine {
     ctx.steps = [...(parent?.steps ?? []),employeeId];
     ctx.rootEmployeeIds = parent?.rootEmployeeIds ?? input.employeeIds ?? [employeeId];
     const project = projectId ? this.#store.getProject(projectId) : null;
+    const quoteScope = replyTo && this.#store.getMessage(replyTo.messageId)?.visibilityScope;
     if (!kickoff && !this.#store.getMessage(triggerMessageId)) this.#store.appendMessage({ messageId: run.triggerMessageId, roomId, text: input.text, meetingSource: input.meetingSource, forwarded: input.forwarded, external:ctx.foreignSource || ctx.externalOrigin, attachments, replyTo,
       groupUpload: Boolean(project && !project.joinedLinkId && !input.forwarded && !replyTo && !input.revision &&
-        attachments.length && project.ownerPrincipalId === principalOf(actor)), role: 'user', visibilityScope: ctx.tainted ? 'file_read_required' : 'room_public', fileIds: ctx.tainted ? [projectId] : [], audience: ctx.tainted ? ctx.allowedAudience : ctx.publicAudience, authorPrincipalId: principalOf(actor), authorLabel: actor.callerId }, { kind: 'local-employee', callerId: 'runtime', employeeId });
+        attachments.length && project.ownerPrincipalId === principalOf(actor)), role: 'user',
+      visibilityScope: quoteScope || 'room_public', fileIds: quoteScope === 'file_read_required' ? [projectId] : [],
+      audience: ctx.publicAudience, authorPrincipalId: principalOf(actor), authorLabel: actor.callerId }, { kind: 'local-employee', callerId: 'runtime', employeeId });
     if (!parent && !kickoff && !plan.external && !ctx.foreignSource && !input.onChainProgress && actor.kind==='local-owner') {
       ctx.chatInput = input.resume?.source ?? {root:project?.localDir ? sha256(project.localDir) : null,
         delivery:input.delivery,vision:input.vision,updates:[]};
@@ -2085,7 +2133,7 @@ export class AgentEngine {
         const scope = {...ctx};
         if (checkpoint && checkpoint !== ctx.checkpoint) {
           restrictAudience(checkpoint.sources,scope);
-          scope.tainted ||= checkpoint.tainted;
+          scope.usesProjectFiles ||= checkpoint.tainted;
         }
         restrictAudience(recent,scope);
         if (selection) restrictAudience(selection.history.slice(selection.recent.length),scope);
@@ -2204,7 +2252,7 @@ export class AgentEngine {
             ctx.skipCheckpoint = false;
             ctx.restored = false;
             restrictAudience(next.sources);
-            ctx.tainted ||= next.tainted;
+            ctx.usesProjectFiles ||= next.tainted;
             receipts = nextReceipts;
             for (let i=0;i<all.length;i++) if (plan.folded.has(all[i])) folded.add(i);
             fitted = candidate;
@@ -2483,7 +2531,7 @@ export class AgentEngine {
     const persistResponse = async text => {
       if (!responses.length || !text.trim()) return null;
       const projectReferences = await this.#projectReferences(ctx,text,trace);
-      const scope = this.#scope(ctx);
+      this.#streamScope(ctx);
       for (const path of ctx.deliveryFiles.keys()) {
         if (!text.includes(path) && !/[\r\n`]/.test(path)) text+='\n\n交付文件：`'+path+'`';
       }
@@ -2497,15 +2545,17 @@ export class AgentEngine {
       }).join('\n');
       const toolCalls = responses.flatMap(message => message.content.filter(x => x.type === 'toolCall' && x.name !== NO_REPLY_TOOL && !deferredCalls.has(x.id)))
         .map(x => (x.name===MEMORY_TOOL || x.name==='delegate_review' || CAPABILITY_NAMES.includes(x.name)) ? { ...x, arguments:{} } : x);
-      const recipients = new Set(ctx.tainted ? ctx.allowedAudience : ctx.publicAudience);
-      const audience = ctx.tainted
-        ? scope.audience.filter(x => recipients.has(x) && this.#store.capabilities(projectId, x).fileGrant !== 'chat_only')
-        : [...recipients];
+      // A joined room lists the host as a display member. It does not
+      // create local capability grants for the remote host or their staff.
+      const current = projectId && this.#store.getProject(projectId);
+      const roster = current?.joinedLinkId && new Set(current.members.map(m=>m.principalId));
+      const audience = ctx.publicAudience.filter(id => !projectId || (roster
+        ? roster.has(id) : this.#store.capabilities(projectId,id).roomIds.includes(roomId)));
       const message = this.#store.appendMessage({ roomId, runId: run.runId, role: 'assistant', text, thinking, toolCalls, process: trace, contextTrace: ctx.contextTrace, projectReferences,
         originMessageId:ctx.origin, revisionOf:ctx.revisionOf, external:ctx.foreignSource || ctx.externalOrigin,
-        visibilityScope: ctx.tainted ? 'file_read_required' : 'room_public', fileIds: ctx.tainted ? [projectId] : [],
+        visibilityScope:'room_public', fileIds:[],
         // Handoffs and coordinator summaries retain the original caller but have new trigger IDs.
-        partnerAssignment: ctx.tainted && actor.kind.startsWith('peer-'),
+        partnerAssignment: actor.kind.startsWith('peer-'),
         audience, authorLabel: employee.name }, internalActor);
       for (const step of trace) {
         const receipt = this.#fileReceipts.get(step.fileReceipt?.id);
@@ -2525,6 +2575,20 @@ export class AgentEngine {
         if (!ctx.cancelled) {
           ctx.hasInternalKnowledge ||= Boolean(company?.description);
           this.#scope(ctx);
+          if (actor.kind.startsWith('peer-') && attachments.length) {
+            // Only an explicitly assigned, already received image enters OCR.
+            for (const [index,file] of attachments.entries()) {
+              if (file.kind !== 'image' || file.extractionStatus !== 'pending') continue;
+              attachments[index] = await this.#attachments.recognizePartner(roomId,file.id,() => {
+                const source = this.#store.getMessage(triggerMessageId);
+                this.#streamScope(ctx);
+                if (source?.roomId !== roomId || source.authorPrincipalId !== principalOf(actor) ||
+                    !source.audience.includes('local:'+employeeId) || !source.audience.includes(principalOf(actor)) ||
+                    !source.attachments.some(row=>row.id===file.id && row.sha256===file.sha256 && !row.transferStatus))
+                  throw new CrewLinkError('auth/context-revoked');
+              });
+            }
+          }
           if (images) {
             // Start the model immediately. Index OCR separately so search still works
             // without replacing the original images in the model request.
@@ -2648,14 +2712,14 @@ export class AgentEngine {
       throw new CrewLinkError('run/not-active');
     if (typeof text !== 'string' || (!text.trim() && !attachments.length) || text.length > CHAT_LIMITS.text)
       throw new CrewLinkError('chat/invalid-text');
-    const {cap,audience} = this.#scope(ctx);
+    const {cap} = this.#scope(ctx);
     if (triggerMessageId && this.#store.getMessage(triggerMessageId)) throw new CrewLinkError('run/replay-blocked');
     const quoted = replyTo && this.#store.getMessage(replyTo.messageId);
     if (replyTo && (!quoted || quoted.roomId !== ctx.roomId || !quoted.audience.includes('local:'+ctx.employeeId)
       || !this.#visible(ctx,[quoted],cap).length)) throw new CrewLinkError('message/invalid-reply');
-    const tainted = ctx.tainted || Boolean(ctx.projectId && (attachments.length || quoted?.visibilityScope === 'file_read_required'));
-    if (tainted && !cap.fileIds.includes(ctx.projectId)) throw new CrewLinkError('auth/context-revoked');
-    const readers = (tainted ? ctx.allowedAudience.filter(id=>audience.includes(id)) : ctx.publicAudience)
+    const usesProjectFiles = ctx.usesProjectFiles || Boolean(ctx.projectId && (attachments.length || quoted?.visibilityScope === 'file_read_required'));
+    if (usesProjectFiles && !cap.fileIds.includes(ctx.projectId)) throw new CrewLinkError('auth/context-revoked');
+    const readers = ctx.publicAudience
       .filter(id=>!quoted || quoted.audience.includes(id));
     if (!readers.includes(principalOf(actor)) || !readers.includes('local:'+ctx.employeeId)) throw new CrewLinkError('auth/room-access-denied');
     const files = attachments.map(a=>this.#attachments.get(ctx.roomId,a.id));
@@ -2669,8 +2733,8 @@ export class AgentEngine {
     const message = this.#store.appendMessage({roomId:ctx.roomId,messageId:triggerMessageId,text,role:'user',audience:readers,
       external:ctx.foreignSource || ctx.externalOrigin,
       groupUpload:Boolean(ctx.projectId && files.length && !replyTo && !this.#isExternal(ctx) && !ctx.foreignSource),
-      attachments:files,replyTo,visibilityScope:tainted?'file_read_required':'room_public',fileIds:tainted?[ctx.projectId]:[]},actor);
-    ctx.tainted = tainted;
+      attachments:files,replyTo,visibilityScope:quoted?.visibilityScope ?? 'room_public',fileIds:quoted?.visibilityScope==='file_read_required'?[ctx.projectId]:[]},actor);
+    ctx.usesProjectFiles = usesProjectFiles;
     ctx.allowedAudience = ctx.allowedAudience.filter(id=>readers.includes(id));
     ctx.publicAudience = ctx.publicAudience.filter(id=>readers.includes(id));
     (ctx.steerSources ??= []).push(message);

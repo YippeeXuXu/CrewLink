@@ -1,4 +1,6 @@
-import { hostMentionMembers, projectMentions } from '../packages/shared/project-mentions.js';
+import { mentionsAll } from '../packages/shared/mentions.js';
+import { publicText } from '../packages/runtime/partner-public.mjs';
+import { hostMentionMembers, joinedMembers, projectMentions } from '../packages/shared/project-mentions.js';
 import { desktopCommandJob } from '../packages/runtime/command-jobs.mjs';
 import { deliveredPaths, isProjectReference } from '../packages/shared/delivery-reference.js';
 import { skillWarnings } from '../packages/runtime/setup-detail.mjs';
@@ -132,6 +134,11 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
     if (!input.projectId && !store.getEmployee(input.employeeId ?? 'steward')) throw new CrewLinkError('employee/not-found');
     return input.projectId ? requireProject(input.projectId).id : `private:${principalOf(actor)}:${input.employeeId ?? 'steward'}`;
   };
+  const uploadRoom = input => {
+    const roomId = room(input);
+    if (input.projectId && !store.capabilities(roomId, actor).canChat) throw new CrewLinkError('auth/chat-denied');
+    return roomId;
+  };
   const requireRoomId = roomId => {
     if (store.getProject(roomId)) return requireProject(roomId).id;
     const prefix = `private:${principalOf(actor)}:`;
@@ -222,7 +229,7 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
     return link;
   }
   const remoteRoom = link => link.kind === 'project_group' && !link.outgoingLinkId && link.connectionStatus !== 'local_preview';
-  async function assignPartner(projectId, targets, text, employeeId, triggerMessageId) {
+  async function assignPartner(projectId, targets, text, employeeId, triggerMessageId, attachments = [], replyTo) {
     const project = requireActive(projectId);
     if (!project.joinedLinkId || !text.trim() || !targets.length ||
         targets.some(key => !project.members.some(m => m.principalId === key && m.assignable === true)))
@@ -232,10 +239,18 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
     if (!store.capabilities(projectId,principal).canInvokeEmployees) throw new CrewLinkError('auth/employee-invocation-denied');
     if (triggerMessageId && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(triggerMessageId))
       throw new CrewLinkError('ipc/invalid-payload');
-    if (remoteRoom(joined)) return partner.assignRemote(joined.id,targets,text,employeeId,triggerMessageId);
+    if (replyTo) {
+      const [source] = visibleRoomMessages(projectId,replyTo.messageId);
+      if (source?.visibilityScope !== 'room_public' || (!source.roomBroadcast && project.members.some(m => !source.audience.includes(m.principalId))))
+        throw new CrewLinkError('message/invalid-reply');
+      replyTo = {messageId:source.messageId};
+    }
+    if (remoteRoom(joined)) return partner.assignRemote(joined.id,targets,text,employeeId,triggerMessageId,attachments,replyTo);
     const previous = triggerMessageId && store.getMessage(triggerMessageId);
     if (previous) {
-      if (previous.roomId !== projectId || previous.authorPrincipalId !== principal || previous.text !== text)
+      if (previous.roomId !== projectId || previous.authorPrincipalId !== principal || previous.text !== text ||
+          previous.replyTo?.messageId !== replyTo?.messageId || previous.attachments.length !== attachments.length ||
+          previous.attachments.some((file,i)=>file.id !== attachments[i].id))
         throw new CrewLinkError('message/trigger-conflict');
       return {message:previous};
     }
@@ -244,8 +259,20 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
     if (!peer || (employeeId && !peer.employees.some(e => e.employeeId === employeeId))) throw new CrewLinkError('auth/employee-invocation-denied');
     const requester = { kind:employeeId ? 'peer-employee' : 'peer-human', callerId:'local-preview',nodeId:peer.nodeId,employeeId };
     const employeeIds = targets.map(key => key.slice(('peer:' + joined.hostNodeId + ':').length));
-    const group = runtime.engine.startGroupRuns({projectId:outgoing.projectId,employeeIds,text},requester);
-    const message = store.appendMessage({roomId:projectId, messageId:triggerMessageId, text, role:employeeId ? 'assistant' : 'user',
+    const host = requireActive(outgoing.projectId);
+    if (!store.capabilities(host.id,requester).canInvokeEmployees) throw new CrewLinkError('auth/employee-invocation-denied');
+    const safeText = publicText(publicValue(text));
+    if (!safeText) throw new CrewLinkError('auth/chat-denied');
+    // As on a remote connection, resolve a peer's files only from its own
+    // authenticated message. Never let it pass arbitrary host attachment IDs.
+    const hostMessage = attachments.length && store.appendMessage({
+      roomId:host.id, text:safeText, role:'user', authorPrincipalId:principalOf(requester),
+      authorLabel:publicText(publicValue(store.getUserProfile().displayName)), visibilityScope:'room_public',
+      audience:host.members.map(m=>m.principalId), attachments:attachments.map(file=>mirrorAttachment(projectId,host.id,file.id)),
+    },actor);
+    const group = runtime.engine.startGroupRuns({projectId:host.id,employeeIds,text:safeText,
+      ...(hostMessage && {triggerMessageId:hostMessage.messageId})},requester);
+    const message = store.appendMessage({roomId:projectId, messageId:triggerMessageId, text, attachments, replyTo, role:employeeId ? 'assistant' : 'user',
       authorPrincipalId:principal,authorLabel:employeeId ? store.getEmployee(employeeId).name : store.getUserProfile().displayName,
       visibilityScope:'room_public', linkMirror:true, audience:project.members.map(m => m.principalId)},actor);
     forwardEvent({type:'message',roomId:projectId,message});
@@ -286,7 +313,7 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
     },
     generate: async (context, signal) => publicValue(await runtime.generateMeeting(publicValue(context), signal)),
   });
-  const delivery = deliveryHandlers({runtime,actor,getFileIcon,openPath,revealFile,dataDir,docWorkerHost,requireRoomId,visibleRoomMessages,writeRichClipboard,pickSavePath,printPdf});
+  const delivery = deliveryHandlers({runtime,actor,assertAttachmentAccess:partner.assertAttachmentAccess,getFileIcon,openPath,revealFile,dataDir,docWorkerHost,requireRoomId,visibleRoomMessages,writeRichClipboard,pickSavePath,printPdf});
   const inspectSubmission = ({roomId,triggerMessageId,targets,steering}) => {
     const message = store.getMessage(triggerMessageId);
     const runs = targets.map(id=>runtime.runLedger.getRun(computeRunId({roomId,triggerMessageId,employeePrincipalId:'local:'+id})));
@@ -661,11 +688,11 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
       return describeTrace({items}, message).items;
     },
     'chat:pickAttachments': async input => {
-      const roomId = room(input), paths = await pickFiles();
+      const roomId = uploadRoom(input), paths = await pickFiles();
       if (!paths?.length) return { cancelled: true, attachments: [] };
       return { cancelled: false, ...await runtime.attachments.stageFiles(roomId, paths, actor) };
     },
-    'chat:stageAttachment': input => runtime.attachments.stage(room(input), input, actor),
+    'chat:stageAttachment': input => runtime.attachments.stage(uploadRoom(input), input, actor),
     'chat:stageMarkdown': input => {
       const roomId = room(input);
       const cap = input.projectId && store.capabilities(roomId,actor);
@@ -681,7 +708,7 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
       return delivery.openMarkdown(runtime.attachments.readBytes(roomId,attachmentId,actor).data);
     },
     'chat:stageImageBytes': input => {
-      const targetRoom = room(input);
+      const targetRoom = uploadRoom(input);
       const cleaned = input.dataBase64.replace(/\s+/g, '');
       if (!cleaned || cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) throw new CrewLinkError('attachment/invalid-image');
       const data = Buffer.from(cleaned, 'base64');
@@ -690,7 +717,7 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
       return runtime.attachments.stageBytes(targetRoom, { data, mime: input.mime, name: input.name }, actor);
     },
     'chat:pasteClipboard': async input => {
-      const targetRoom = room(input);
+      const targetRoom = uploadRoom(input);
       let content;
       try { content = await readClipboardAttachments(input.filesOnly); }
       catch (error) {
@@ -703,7 +730,7 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
       return { attachments: [attachment], failures: [] };
     },
     'chat:pasteClipboardImage': async input => {
-      const targetRoom = room(input);
+      const targetRoom = uploadRoom(input);
       const { data } = await readClipboardAttachments();
       if (!data || !data.length) return { empty: true, attachment: null };
       const attachment = await runtime.attachments.stageBytes(targetRoom, { data, mime: 'image/png', name: input.name }, actor);
@@ -714,6 +741,7 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
         requireRoomId(roomId);
         const project = store.getProject(roomId);
         if (!project) return;
+        partner.assertAttachmentAccess(roomId,attachmentId);
         const cap = store.capabilities(roomId,actor);
         if (project.status!=='active' || !cap.roomIds.includes(roomId) || cap.fileGrant==='chat_only' || (project.joinedLinkId && !cap.allowExternalDownload)) throw new CrewLinkError('auth/file-access-denied');
       };
@@ -763,23 +791,40 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
       return runtime.engine.revealCreatedFile(input, actor, revealFile);
     },
     'interaction:respond': input => runtime.interactions.respond(input, actor),
-    'chat:forward': input => handlers['chat:send'](forwardInput(input, store, actor, visibleRoomMessages)),
+    'chat:forward': async input => {
+      // Resolve the source after the remote grant refresh. There must be no
+      // await between checking the original audience and publishing a copy.
+      const linkId = store.getProject(input.targetConversationId)?.joinedLinkId;
+      if (linkId && remoteRoom(joinedById(linkId))) await partner.ensureRemote(linkId);
+      return handlers['chat:send'](forwardInput(input, store, actor, visibleRoomMessages));
+    },
     'chat:send': async (input, awaitCompletion = false, checkPaused) => {
       if (input.externalMentionIds && (!input.projectId || input.employeeId || input.employeeIds?.length ||
           input.remoteEmployeeIds || input.delivery || input.vision || input.roomId || input.dmRoomId))
         throw new CrewLinkError('chat/invalid-room');
-      if (input.remoteEmployeeIds) {
-        if (!input.projectId || input.employeeId || input.employeeIds?.length || input.roomId || input.dmRoomId ||
-            input.attachments?.length || input.delivery || input.vision || input.replyTo) throw new CrewLinkError('chat/invalid-room');
-        return assignPartner(input.projectId,input.remoteEmployeeIds,input.text,undefined,input.triggerMessageId);
-      }
+      if (input.remoteEmployeeIds && (!input.projectId || input.employeeId || input.employeeIds?.length ||
+          input.roomId || input.dmRoomId || input.delivery || input.vision)) throw new CrewLinkError('chat/invalid-room');
       const joinedId = input.projectId && store.getProject(input.projectId)?.joinedLinkId;
       if (joinedId) {
         if (input.externalMentionIds) throw new CrewLinkError('chat/invalid-room');
         const link = joinedById(joinedId);
-        if (remoteRoom(link)) await partner.ensureRemote(joinedId);
+        if (!input.forwarded && remoteRoom(link)) await partner.ensureRemote(joinedId);
         if (!store.capabilities(input.projectId,actor).canChat) throw new CrewLinkError('auth/chat-denied');
-        if (input.attachments?.length || input.vision || input.delivery) throw new CrewLinkError('auth/file-access-denied');
+        if (input.vision || input.delivery) throw new CrewLinkError('auth/file-access-denied');
+      }
+      // An old composer can expand a broadcast to all employee IDs. Keep
+      // only concrete names also present in this message, on either side.
+      if (input.projectId && !awaitCompletion && !input.meetingSource && mentionsAll(input.text) &&
+          (input.employeeIds?.length || input.employeeId || input.remoteEmployeeIds)) {
+        const project = requireActive(input.projectId);
+        if (!joinedId) partner.decorateMembers([project]);
+        const roster = joinedId ? joinedMembers(project,joinedById(joinedId),store.listEmployees(),store.getUserProfile())
+          : hostMentionMembers(project,store.listEmployees());
+        const { targets } = projectMentions(input.text, roster, Boolean(joinedId));
+        const named = (input.remoteEmployeeIds ?? input.employeeIds ?? [input.employeeId]).filter(id=>targets.includes(id));
+        input = input.remoteEmployeeIds ? { ...input, remoteEmployeeIds:named.length ? named : undefined } :
+          { ...input, employeeIds:named.length > 1 ? named : undefined, employeeId:named.length === 1 ? named[0] : undefined };
+        if (!named.length) delete input.vision;
       }
       // A published form is a human group post. Do not invoke an employee or interpret it as a partner DM.
       if (input.roomId && store.getProject(input.roomId) && Object.keys(input).every(key => ['roomId','text'].includes(key))) {
@@ -799,45 +844,39 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
       if (input.vision && (input.employeeIds || input.dmRoomId || input.roomId || input.vision.employeeId !== input.employeeId))
         throw new CrewLinkError('attachment/vision-changed');
       const roomId = room(input);
-      if (input.projectId && input.delivery && input.replyTo?.messageId && !input.employeeId && !input.employeeIds?.length) {
-        const [source] = visibleRoomMessages(roomId,input.replyTo.messageId);
-        if (source?.authorPrincipalId?.startsWith('local:')) input = {...input,employeeId:source.authorPrincipalId.slice(6)};
-      }
-      // Forwarding has no attachments. Keep authorization and publication in the same synchronous turn.
-      const attachments = input.attachments?.length ? await runtime.attachments.prepare(roomId, input.attachments, actor, { original:Boolean(input.vision) }) : [];
+      const humanPost = input.projectId && !input.employeeId && !input.employeeIds?.length && !input.remoteEmployeeIds;
+      // A plain photo does not wait for OCR or require a vision model.
+      const attachments = input.attachments?.length ? await runtime.attachments.prepare(roomId, input.attachments, actor,
+        {original:Boolean(input.vision || humanPost || input.remoteEmployeeIds)}) : [];
       checkPaused?.();
       input = { ...input, attachments };
       if (!input.employeeIds?.length) delete input.employeeIds;
-      if (input.projectId && !input.employeeId && !input.employeeIds?.length) {
-        const project = requireActive(input.projectId);
-        let publicPost = Boolean(project.joinedLinkId);
-        if (!project.joinedLinkId && (input.externalMentionIds || project.members.some(m => m.principalId.startsWith('human:')))) {
-          // Re-read current identities after any attachment preparation. A stale
-          // or forged external selection must never fall through to startRun.
+      if (input.remoteEmployeeIds)
+        return assignPartner(input.projectId,input.remoteEmployeeIds,input.text,undefined,input.triggerMessageId,attachments,input.replyTo);
+      if (humanPost) {
+        const project = requireActive(roomId);
+        const cap = store.capabilities(roomId, actor);
+        if (!cap.canChat || !cap.roomIds.includes(roomId) || (!input.text.trim() && !attachments.length))
+          throw new CrewLinkError('auth/chat-denied');
+        if (input.externalMentionIds) {
           partner.decorateMembers([project]);
-          const roster = hostMentionMembers(project,store.listEmployees());
-          const { externalIds, targets, ambiguous } = projectMentions(input.text, roster, false);
-          if (ambiguous || (input.externalMentionIds && (targets.length || input.externalMentionIds.length !== externalIds.length ||
-              input.externalMentionIds.some(id => !externalIds.includes(id))))) throw new CrewLinkError('auth/not-member');
-          publicPost = !targets.length && (externalIds.length > 0 || (roster.length > 0 && roster.every(m => m.remote)));
+          const { externalIds, targets, ambiguous } = projectMentions(input.text, hostMentionMembers(project,store.listEmployees()), false);
+          if (ambiguous || targets.length || input.externalMentionIds.length !== externalIds.length ||
+              input.externalMentionIds.some(id => !externalIds.includes(id))) throw new CrewLinkError('auth/not-member');
         }
-        if (publicPost) {
-          if (attachments.length) throw new CrewLinkError('auth/file-access-denied');
-          const cap = store.capabilities(project.id, actor);
-          if (!cap.canChat || !input.text.trim() || input.delivery)
-            throw new CrewLinkError('auth/chat-denied');
-          const previous = input.triggerMessageId && store.getMessage(input.triggerMessageId);
-          if (previous) {
-            if (previous.roomId !== project.id || previous.authorPrincipalId !== principalOf(actor) || previous.text !== input.text)
-              throw new CrewLinkError('message/trigger-conflict');
-            return { message: previous };
-          }
-          const message = store.appendMessage({ roomId: project.id, messageId: input.triggerMessageId, text: input.text,
-            attachments, replyTo: input.replyTo, authorLabel: store.getUserProfile().displayName, visibilityScope: 'room_public',
-            audience: project.members.map(member => member.principalId) }, actor);
-          forwardEvent({ type: 'message', roomId: project.id, message });
-          return { message };
+        const previous = input.triggerMessageId && store.getMessage(input.triggerMessageId);
+        if (previous) {
+          if (previous.roomId !== roomId || previous.authorPrincipalId !== principalOf(actor) || previous.text !== input.text ||
+              previous.replyTo?.messageId !== input.replyTo?.messageId || previous.attachments.length !== attachments.length ||
+              previous.attachments.some((file,i)=>file.id !== attachments[i].id)) throw new CrewLinkError('message/trigger-conflict');
+          return { message: previous };
         }
+        const message = store.appendMessage({ roomId, messageId: input.triggerMessageId, text: input.text, role:'user',
+          attachments, replyTo: input.replyTo, forwarded:input.forwarded, groupUpload:!project.joinedLinkId && attachments.length > 0,
+          authorLabel: store.getUserProfile().displayName, visibilityScope: 'room_public',
+          audience: project.members.map(member => member.principalId) }, actor);
+        forwardEvent({ type: 'message', roomId, message });
+        return { message };
       }
       if (input.delivery) {
         input.revision = delivery.revision({ ...input.delivery, roomId, messageId: input.replyTo?.messageId });
@@ -850,9 +889,8 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
         }
         return result;
       }
-      // Resolve the same default as startRun. An empty list means room-wide busy to isBusy.
       if (input.waitForAll) {
-        const targets = input.employeeIds ?? [input.employeeId ?? (input.projectId ? store.defaultProjectEmployee(roomId) : 'steward')];
+        const targets = input.employeeIds ?? [input.employeeId ?? 'steward'];
         if (targets[0] && runtime.engine.isBusy(roomId,targets)) throw new CrewLinkError('run/employee-busy');
       }
       if (input.employeeIds?.length) {
@@ -926,6 +964,13 @@ export function createDesktopService({ hotUpdater, onRendererReady, mcpFetch, ta
   const redact = text => keysByLength.reduce((value, key) => value.replaceAll(key, '[密钥已隐藏]'), text);
   const clean = item => typeof item === 'string' ? redact(item) : Array.isArray(item) ? item.map(clean) : item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).map(([k, v]) => [k, clean(v)])) : item;
   const publicValue = value => { rememberKeys(); return clean(value); };
+  function mirrorAttachment(source, target, id) {
+    const targetId = randomUUID();
+    runtime.attachments.shareToRoom(source,target,id,actor,targetId);
+    const file = runtime.attachments.get(target,targetId);
+    return {...file,name:publicText(publicValue(file.name)) || '附件'};
+  }
+  store.setPartnerAttachmentMirror(mirrorAttachment,actor);
   store.setPartnerRedactor(publicValue,actor);
   runtime.engine.setPartnerAssignment?.(assignPartner);
   function emit(event) {

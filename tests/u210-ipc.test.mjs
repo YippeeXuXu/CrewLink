@@ -210,8 +210,8 @@ test('U-210 · 普通联结码经剪贴板预览、确认，发言、本人和�
   const remote = {remoteEmployeeIds:[target]};
   assert.equal(guest.store.getProject(roomId).members.length,9);
   assert.deepEqual((await messages()).map(m => m.role),['system']);
-  await assert.rejects(send(remote),{code:'auth/employee-invocation-denied'});
-  await assert.rejects(guest.call('attachment:readPreview',{roomId,attachmentId:'untrusted'}),{code:'auth/file-access-denied'});
+  assert.equal(preview.members.find(m=>m.principalId===target).assignable,true);
+  await assert.rejects(guest.call('attachment:readPreview',{roomId,attachmentId:'untrusted'}),{code:'attachment/not-found'});
   await assert.rejects(guest.call('project:setExternalDownload',{projectId:roomId,allowExternalDownload:true}),{code:'auth/project-owner-required'});
   await assert.rejects(send({employeeId:ids[0]}));
   await assert.rejects(send({actor:owner}),{code:'ipc/invalid-payload'});
@@ -220,7 +220,7 @@ test('U-210 · 普通联结码经剪贴板预览、确认，发言、本人和�
   await until(() => guest.runtime.runLedger.getRun(run.runId)?.status === 'committed');
   const tools = () => guest.requests.flatMap(request => request.messages.flatMap(m => (m.toolsAdded ?? []).map(t => t.name)));
   assert.ok(tools().includes('read_skill'));
-  assert.ok(!tools().includes('assign_partner'));
+  assert.ok(tools().includes('assign_partner'));
   assert.ok(!tools().includes('run_shell'));
   assert.ok(!tools().includes('read_project_file'));
   await sync();
@@ -419,6 +419,7 @@ test('U-210 · 公开正文保留学习链接，过滤内嵌推理、工具、�
     '路径:C:\\Users\\Hidden Name\\plan.txt',
     '打开 file:///private/tmp/Hidden.pdf',
     '<think>Hidden</think><tool_result>Hidden</tool_result>',
+    'Cookie: account=Hidden; session=Hidden', 'stderr: Hidden', 'Authorization: Basic Hidden',
     '{"api_key":"Hidden"} token=Hidden Bearer Hidden',
   ].join('\n')});
   assert.match(safe.text,/https:\/\/example.org\/course\/1/);
@@ -468,7 +469,12 @@ for (const direction of ['发起方','加入方']) test('U-213 · '+direction+'�
     const ack = host.store.listMessages(projectId).find(m=>m.text==='收到公开答复');
     assert.equal(ack.replyTo,null);
     const all = await host.call('chat:send',{projectId,text:'@所有人 再确认',employeeIds:['steward',helper.id]});
-    await until(()=>all.runs.every(r=>host.runtime.runLedger.getRun(r.runId)?.status==='committed'));
+    assert.equal(all.runId,undefined);
+    await sync();
+    assert.equal((await remoteRows()).filter(m=>m.text==='@所有人 再确认').length,1);
+    assert.equal((await remoteRows()).filter(m=>m.text===result).length,1);
+    const named = await host.call('chat:send',{projectId,text:'@默认管家 @'+helper.name+' 再确认',employeeIds:['steward',helper.id]});
+    await until(()=>named.runs.every(r=>host.runtime.runLedger.getRun(r.runId)?.status==='committed'));
     await sync();
     assert.equal((await remoteRows()).filter(m=>m.text===result).length,3);
     const restricted = await host.call('chat:send',{projectId,text:'请私下复核这条旧草案',employeeId:'steward',
@@ -610,4 +616,108 @@ test('U-212 · 两端重开工作区自动恢复监听和同步，撤销后本�
   host = await open('host');
   guest = await open('guest');
   for (const side of [host,guest]) assert.equal((await side.call('partner:state')).running,false);
+});
+
+test('U-216 · 两个邀请码共享群聊，双向多块原件、仅图消息、禁下载及重新开放', async t => {
+  const host = await desktop(t,'主机'), guest = await desktop(t,'伙伴'), other = await desktop(t,'旁听');
+  const {projectId} = createGroup(host,{withHistory:false});
+  const enroll = async (side,accessLevel) => {
+    const {inviteCode} = await host.call('link:createInvite',{kind:'project_group',projectId,...(accessLevel && {accessLevel})});
+    return side.call('link:joinByCode',{inviteCode,broughtEmployeeIds:[]});
+  };
+  const a = await enroll(guest), b = await enroll(other,'read_only');
+  assert.notEqual(a.sourceInviteId,b.sourceInviteId);
+  const sync = () => guest.call('partner:sync',{id:a.id});
+  const receive = () => other.call('partner:sync',{id:b.id});
+  const text = '项目样本·'.repeat(42000);
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XwZiAAAAAElFTkSuQmCC';
+  const stage = async (side,id) => {
+    const image = await side.call('chat:stageImageBytes',{projectId:id,name:'照片.png',mime:'image/png',dataBase64:png});
+    const doc = await side.runtime.attachments.stageMarkdown(id,text,owner);
+    return [{id:image.id},{id:doc.id}];
+  };
+  const incoming = (side,id,label) => side.store.listMessages(id).find(m=>m.text.endsWith(label) && m.attachments.length);
+  const verify = async (side,id,label) => {
+    await until(()=>incoming(side,id,label)?.attachments.every(f=>!f.transferStatus));
+    const row = incoming(side,id,label);
+    const [image,doc] = row.attachments;
+    assert.equal(image.kind,'image');
+    assert.equal((await side.call('attachment:readPreview',{roomId:id,attachmentId:image.id})).dataUrl,'data:image/png;base64,'+png);
+    assert.equal(side.runtime.attachments.readBytes(id,doc.id,owner).data.toString(),text);
+    assert.equal((await side.call('delivery:resolve',{roomId:id,messageId:row.messageId,attachmentId:doc.id,kind:'attachment'})).name,doc.name);
+    assert.equal(row.visibilityScope,'room_public');
+    return row;
+  };
+  await assert.rejects(other.call('chat:stageImageBytes',{projectId:b.roomId,mime:'image/png',dataBase64:png}));
+  await assert.rejects(other.call('chat:send',{projectId:b.roomId,text:'观察者越权'}));
+  const fromHost = await stage(host,projectId), fromGuest = await stage(guest,a.roomId);
+  await host.call('chat:send',{projectId,text:'主机附件',attachments:fromHost});
+  await guest.call('chat:send',{projectId:a.roomId,text:'伙伴附件',attachments:fromGuest});
+  await guest.call('chat:send',{projectId:a.roomId,text:'',attachments:[fromGuest[0]]});
+  await guest.call('chat:send',{projectId:a.roomId,text:'下一条文字'});
+  await sync();
+  assert.ok(host.store.listMessages(projectId).some(m=>m.text==='下一条文字'));
+  await until(()=>host.store.listMessages(projectId).some(m=>!m.text && m.attachments[0]?.kind==='image'));
+  const downloaded = await verify(guest,a.roomId,'主机附件');
+  const uploaded = await verify(host,projectId,'伙伴附件');
+  assert.notEqual(downloaded.attachments[0].id,fromHost[0].id);
+  assert.notEqual(uploaded.attachments[0].id,fromGuest[0].id);
+  await receive();
+  const relayed = await verify(other,b.roomId,'伙伴附件');
+  const sender = other.store.getProject(b.roomId).members.find(m=>m.principalId===relayed.authorPrincipalId);
+  assert.equal(sender.name,'伙伴');
+  assert.equal(sender.assignable,false);
+  assert.notEqual(sender.principalId,'human:'+b.hostNodeId);
+  const secrets = ['AKIAIOSFODNN7EXAMPLE','AIzaSyDUMMY_VALUE_123456789012345','xoxb-1234567890-secretvalue',
+    'npm_abcdefghijklmnopqrstuvwxyz123456','eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signaturesample','sid=secret-session','password="first second"'];
+  await guest.call('chat:send',{projectId:a.roomId,text:'安全结论 '+secrets.join(' ')});
+  await sync();
+  await receive();
+  const scrubbed = other.store.listMessages(b.roomId).find(m=>m.text.includes('安全结论')).text;
+  assert.doesNotMatch(scrubbed,/AKIA|AIza|xoxb|npm_|eyJ|signaturesample|secret-session|first|second/);
+  await receive();
+  assert.equal(other.store.listMessages(b.roomId).filter(m=>m.text.includes('伙伴附件')).length,1);
+  assert.equal(host.requests.length+guest.requests.length+other.requests.length,0);
+  await host.call('project:setExternalDownload',{projectId,allowExternalDownload:false});
+  await host.call('chat:send',{projectId,text:'只看名称',attachments:fromHost});
+  await sync();
+  const restricted = incoming(guest,a.roomId,'只看名称');
+  assert.equal(restricted.attachments[0].name,'照片.png');
+  assert.ok(restricted.attachments.every(f=>f.transferStatus==='restricted'));
+  assert.equal(incoming(guest,a.roomId,'主机附件').attachments[0].transferStatus,'restricted');
+  const [image,doc] = downloaded.attachments;
+  await assert.rejects(guest.call('attachment:readPreview',{roomId:a.roomId,attachmentId:image.id}),{code:'auth/file-access-denied'});
+  await assert.rejects(guest.call('delivery:save',{roomId:a.roomId,messageId:downloaded.messageId,attachmentId:doc.id,kind:'attachment'}),{code:'auth/file-access-denied'});
+  await assert.rejects(guest.call('chat:send',{projectId:a.roomId,text:'复用旧引用',attachments:[{id:doc.id}]}));
+  await guest.call('chat:send',{projectId:a.roomId,text:'仍可上传',attachments:fromGuest});
+  await sync();
+  await verify(host,projectId,'仍可上传');
+  await host.call('project:setExternalDownload',{projectId,allowExternalDownload:true});
+  await sync();
+  await verify(guest,a.roomId,'只看名称');
+  assert.equal(guest.store.listMessages(a.roomId).filter(m=>m.text==='只看名称').length,1);
+  await host.call('link:revokeInvite',{linkId:a.sourceInviteId});
+  const [photo,report] = uploaded.attachments;
+  await assert.rejects(host.call('attachment:readPreview',{roomId:projectId,attachmentId:photo.id}),{code:'auth/file-access-denied'});
+  await assert.rejects(host.call('delivery:save',{roomId:projectId,messageId:uploaded.messageId,attachmentId:report.id,kind:'attachment'}),{code:'auth/file-access-denied'});
+  await assert.rejects(host.runtime.attachments.readPage(projectId,report.id),{code:'auth/file-access-denied'});
+  await assert.rejects(host.call('chat:send',{projectId,text:'旧文件',attachments:[{id:report.id}]}),{code:'auth/file-access-denied'});
+});
+
+test('U-216 · 外部点名并上传附件，主机验证群缓存后仅派发一次', async t => {
+  const host = await desktop(t,'主机'), guest = await desktop(t,'伙伴');
+  const {projectId,ids} = createGroup(host,{withHistory:false});
+  const {inviteCode} = await host.call('link:createInvite',{kind:'project_group',projectId});
+  const joined = await guest.call('link:joinByCode',{inviteCode,broughtEmployeeIds:[]});
+  const file = await guest.runtime.attachments.stageMarkdown(joined.roomId,'已核实的原始材料',owner);
+  const input = {projectId:joined.roomId,remoteEmployeeIds:['peer:'+joined.hostNodeId+':'+ids[0]],
+    triggerMessageId:'5818d610-1171-4831-8cc7-c5800a5296a9',text:'请审核附件',attachments:[{id:file.id}]};
+  await guest.call('chat:send',input);
+  await until(()=>host.requests.length===1);
+  const trigger = host.store.listMessages(projectId).find(m=>m.text==='请审核附件');
+  assert.equal(host.runtime.attachments.readBytes(projectId,trigger.attachments[0].id,owner).data.toString(),'已核实的原始材料');
+  assert.match(JSON.stringify(host.requests[0].messages),new RegExp(trigger.attachments[0].id));
+  await guest.call('chat:send',input);
+  await guest.call('partner:sync',{id:joined.id});
+  assert.equal(host.requests.length,1);
 });

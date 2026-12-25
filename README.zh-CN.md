@@ -13,8 +13,8 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="源码版本 v1.0.2"></a>
-  <a href="LICENSE"><img src="docs/assets/readme/license.svg" alt="Apache-2.0"></a>
+  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="源码版本 v1.1.0"></a>
+  <a href="LICENSE"><img src="docs/assets/readme/license.svg" alt="MIT"></a>
   <a href="#quick-start"><img src="docs/assets/readme/platforms.svg" alt="macOS 与 Windows"></a>
   <a href="docs/PRD.md"><img src="docs/assets/readme/local.svg" alt="Local-First · 本地优先"></a>
   <a href="https://x.com/Yippee_XuXu"><img src="docs/assets/readme/x.svg" alt="X 上的 @Yippee_XuXu"></a>
@@ -56,7 +56,7 @@
 
 如果你正在推动团队使用 AI，或负责驻场交付（FDE），比起多几个花哨功能，你可能更在意三件事。
 
-1. **完全开源，可审计、可商用。** 代码和完整工程治理文档一起按 [Apache-2.0](LICENSE) 开源。团队可以检查实现、直接二开，也可以把它作为 AI Coding Agent 的协作底座。
+1. **完全开源，可审计、可商用。** 代码和完整工程治理文档一起按 [MIT](LICENSE) 开源。团队可以检查实现、直接二开，也可以把它作为 AI Coding Agent 的协作底座。
 2. **本地优先，权限可控。** 员工、会话、记忆、用量和文件索引都保存在本机。主进程通过系统安全存储加密模型凭据。项目权限上限只能收紧，外部伙伴逐项目明确授权，绝不继承本方放行。
 3. **按真实业务自由定制。** 你可以沿用自己的模型订阅，自由定义岗位职责、工作说明、技能和团队协作规则，无须绑定特定云厂商或固定工作流。
 
@@ -79,9 +79,9 @@
 
 一个人用，先找「默认管家」就够了。你不用搭团队站点，也不用先弄懂背后的架构。
 
-1. **用自己的模型订阅。** 在「设置 → 模型与引擎」配置服务与凭据，选好默认模型。不同岗位还可以分别选模型和思考强度。
+1. **用自己的模型订阅。** 在「设置 → 模型与用量」配置服务与凭据，选好默认模型。不同岗位还可以分别选模型和思考强度。
 2. **私聊默认管家。** 像跟同事说话一样交办任务。管家可以自己做、安排一位员工接单，或帮你组建项目群。
-3. **留下好用的工作习惯。** 从 [12 类、50 个通用岗位模板](packages/company-core/builtin-templates.js)里挑人，涵盖研发、产品、运营、法务、财务、个人助理等。用[分享包](docs/M4-EXCHANGE.md)导出、审阅、导入岗位与技能，也可以把自己的经验分享给社区。
+3. **留下好用的工作习惯。** 从 [5 类、16 个办公岗位模板](packages/company-core/builtin-templates.js)里挑人，涵盖统筹与把关、文字与汇报、数据与表格、职能与商务、技术与效率。用[分享包](docs/M4-EXCHANGE.md)导出、审阅、导入岗位与技能，也可以把自己的经验分享给社区。
 
 > **第一单可以这样说**
 >
@@ -89,18 +89,18 @@
 
 <p align="center">
   <img src="docs/assets/readme/shot-templates.png" width="100%" alt="在新建员工窗口搜索「验收」，查看匹配的岗位模板"><br>
-  <em>图：从 12 类、50 个通用岗位模板中选择起点，创建 AI 员工。</em>
+  <em>图：从 5 类、16 个办公岗位模板中选择起点，创建 AI 员工。</em>
 </p>
 
 ## 四、核心功能与使用边界
 
-以下能力已在 CrewLink [v1.0.2 源码](package.json)中实现。下载包的版本与所含组件以对应的发布说明为准。
+以下能力已在 CrewLink [v1.1.0 源码](package.json)中实现。下载包的版本与所含组件以对应的发布说明为准。
 
-### 联结与跨设备协作
+### 外部协作与跨设备同步
 
-在「伙伴联结 / 跨设备 / 团队站点」里，按项目邀请外部伙伴及其 AI 员工入群。各方员工仍在各自电脑上工作。
+在「外部协作」里管理外部同事、跨设备邀请和团队站点。也可以从「群成员」直接邀请外部同事。各方员工仍在各自电脑上工作。
 
-- [项目直连](docs/M3-PARTNERS.md)同步获准的公开文字，含附件的消息留在本机。
+- [项目直连](docs/M3-PARTNERS.md)同步群内公开消息和获准的图片、文档。项目发起人可以在「群设置」禁止外部下载。
 - [自建团队站点](server/README.md)可保存获准附件、接收填报，不代理模型，也不收集成员的个人模型凭据。
 - [网页伴侣](docs/M4-COMPANION.md)可单独部署和配对。本机办公无需站点。
 
@@ -136,7 +136,7 @@
 
 ### 技能与模板
 
-内置 **26 项通用技能**（2 项管理、24 项业务）和 **50 个通用岗位模板**。岗位和业务技能可以用分享包导入导出。模型可按需用 `read_skill` 读取说明，也可以在内部会话中用 `[skill:编号]` 显式调用已启用的技能。
+内置 **26 项通用技能**（2 项管理、24 项业务）和 **16 个办公岗位模板**。岗位和业务技能可以用分享包导入导出。模型可按需用 `read_skill` 读取说明，也可以在内部会话中用 `[skill:编号]` 显式调用已启用的技能。
 
 **加载技能只提供说明，不额外授予工具权限。** 新导入的技能默认停用。
 
@@ -223,4 +223,4 @@ trial="$(mktemp -d)" && CREWLINK_DATA_DIR="$trial" npm start -- --user-data-dir=
 
 ---
 
-**开源协议**　[Apache-2.0](LICENSE) · [NOTICE](NOTICE) · [第三方声明](skills/THIRD-PARTY-NOTICES.txt)
+**开源协议**　[MIT](LICENSE) · [NOTICE](NOTICE) · [第三方声明](skills/THIRD-PARTY-NOTICES.txt)

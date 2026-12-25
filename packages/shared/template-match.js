@@ -23,7 +23,7 @@ export function templateCategoryCounts(templates) {
 // Match recurring deliverables against the role, without indexing common team instructions.
 export function taskKeywords(person) {
   const duties = (person.prompt ?? person.instructions ?? person.persona)?.match(/【职责(?:与专业判断)?】([^【]*)/)?.[1] ?? person.approach ?? person.persona;
-  const text = [person.name,person.role,templateCategory(person),person.summary,duties]
+  const text = [person.key,person.name,person.role,templateCategory(person),person.summary,person.starterPrompt,duties]
     .map(field=>field?.replace(/\s+/g,'')).join(' ');
   const topics = [person.name,person.role,person.summary].join(' ').match(/招聘|销售|运营|财务|项目|客服|采购|市场|人事/g) ?? [];
   return [text,...topics.flatMap(topic=>['周报','月报','日报'].map(kind=>topic+kind))].join(' ');

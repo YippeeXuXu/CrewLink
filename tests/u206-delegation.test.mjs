@@ -130,11 +130,11 @@ for (const restriction of ['公开受众', '文件受众', '原消息受众', '�
     const {ctx, store, send, target, other} = await fixture(t, {shared:restriction === '文件撤权'});
     const limited = ctx.publicAudience.filter(id => id !== local(other));
     if (restriction === '公开受众') ctx.publicAudience = limited;
-    if (restriction === '文件受众') { ctx.tainted = true; ctx.allowedAudience = limited; }
+    if (restriction === '文件受众') { ctx.usesProjectFiles = true; ctx.allowedAudience = limited; }
     if (restriction === '原消息受众')
       ctx.origin = store.appendMessage({roomId:ctx.roomId, text:'单独核对', audience:limited}, owner).messageId;
     if (restriction === '文件撤权') {
-      ctx.tainted = true;
+      ctx.usesProjectFiles = true;
       store.updateEmployee(other, {tools:['read_skill']}, owner);
       assert.equal(store.capabilities(ctx.roomId, local(other)).fileGrant, 'chat_only');
     }

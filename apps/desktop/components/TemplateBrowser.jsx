@@ -20,9 +20,11 @@ export default function TemplateBrowser({ templates = [], filter, onFilter, list
           value={filter.query ?? ''} onChange={event => change({ ...filter, query: event.target.value })} />
         <span role="status">{filter.query?.trim() && `${visible.length} 项`}</span>
       </label>
-      {[['', templates.length], ...counts].map(([category, count]) =>
-        <button key={category} type="button" aria-pressed={(filter.category ?? '') === category}
-          onClick={() => change({ ...filter, category })}>{category || '全部'} <small>({count})</small></button>)}
+      <div className="catalog-filters">
+        {[['', templates.length], ...counts].map(([category, count]) =>
+          <button key={category} type="button" aria-pressed={(filter.category ?? '') === category}
+            onClick={() => change({ ...filter, category })}>{category || '全部'} <small>({count})</small></button>)}
+      </div>
     </div>
     {visible.length ? <div className={listClass} ref={list}>{visible.map(children)}</div>
       : <div className="ui-empty template-empty">没有匹配的岗位模板

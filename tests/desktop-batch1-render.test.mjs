@@ -61,8 +61,8 @@ test('U-132 · process labels distinguish previously saved resident guides from 
     {key:'attachment.a',label:'附件 1',status:'truncated',input:'ocr',tokens:32},
     {key:'project.goal',label:'项目长期目标',status:'empty'}, {key:'systemRules',label:'系统规则',status:'injected'},
   ],window:{estimatedTokens:450,contextWindow:1024,check:768,hard:900,reduced:true} });
-  assert.match(manifest,/本轮上下文.*预计使用 450.*缩减阈值 768.*工作说明.*已跳过.*窗口不足.*图片识别.*已截断.*项目长期目标.*未设置.*系统规则.*已注入/s);
-  assert.doesNotMatch(manifest,/不应显示的工作说明/);
+  assert.match(manifest,/本次参考的资料.*已自动整理前文.*工作说明.*本次未使用.*图片识别.*已参考部分内容.*项目长期目标.*未设置.*系统规则.*已参考/s);
+  assert.doesNotMatch(manifest,/不应显示的工作说明|窗口不足|已注入|截断|缩减阈值|硬上限|Token|450|768/);
 });
 
 test('plain copy uses native text IPC without a room ID, markup or delivery export', async () => {
@@ -122,7 +122,8 @@ test('Batch 1 navigation opens private rooms by default; all kinds of pinned roo
   assert.match(pinned, /<span>私聊<\/span><small>500<\/small>/);
   for (const name of ['员工499', '项目', '伙伴']) assert.equal(pinned.split(`title="${name}"`).length - 1, 1);
   const summary = r.account();
-  assert.match(summary, /aria-haspopup="dialog"/); assert.match(summary, />编辑<\/button>/); assert.match(summary, /1 个模型/); assert.match(summary, /role="switch"/);
+  assert.match(summary, /class="account-summary setting-row".*供应商.*role="switch".*编辑/s);
+  assert.match(summary, /aria-haspopup="dialog"/); assert.match(summary, />编辑<\/button>/); assert.doesNotMatch(summary, /个模型|OpenAI 兼容|Anthropic/); assert.match(summary, /role="switch"/);
   assert.doesNotMatch(summary, /type="password"|Base URL|account-config"|aria-expanded/);
 });
 
@@ -166,7 +167,9 @@ test('composer icons keep accessible names and use one custom tooltip each', asy
     defaultModelConfig: { providerAccountId: 'account', modelId: 'model' } };
   const footer = r.chat({ data, savePreferences() {} }).split('class="composer-footer"')[1];
   const icons = footer.match(/<button\b[^>]*class="icon-button\b[^>]*>/g);
-  const labels = ['添加附件', '命令面板', '优化提示词', '图片创作', '会议录音与纪要', '定时任务', '语音输入'];
+  const labels = ['更多工具', '添加附件', '添加图片', '语音输入'];
+  assert.doesNotMatch(footer, /命令面板|润色提问|图片创作|会议录音与纪要|定时任务/);
+  assert.match(footer, /type="file"[^>]+accept="image\/png,image\/jpeg,image\/webp,image\/gif"/);
   assert.equal(icons.length, labels.length);
   for (const label of labels) {
     const button = icons.find(tag => tag.includes(`aria-label="${label}"`));
@@ -174,7 +177,7 @@ test('composer icons keep accessible names and use one custom tooltip each', asy
     assert.ok(button.includes(`data-tooltip="${label}"`), label);
     assert.doesNotMatch(button, /\stitle=/);
   }
-  assert.match(icons.find(tag => tag.includes('命令面板')), /aria-expanded="false"/);
+  assert.match(icons.find(tag => tag.includes('更多工具')), /aria-expanded="false"/);
   assert.match(icons.find(tag => tag.includes('语音输入')), /aria-pressed="false"/);
 });
 
@@ -204,7 +207,8 @@ test('composer stays compact and the multi-select bar carries ordered sources to
   assert.equal(r.selectionText(messages, data), '我：\n第一条\n[附件] 报告.pdf\n\nb：\n第二条');
   const rooms = r.forwardDestinations(data, 'private:local-owner:owner:a');
   assert.deepEqual(Array.from(rooms, room => room.name), ['b', '团队']);
-  assert.equal(rooms[1].targets[0], 'b');
+  assert.equal(rooms[1].targets.length, 0);
+  assert.doesNotMatch(rooms[1].kind, /@/);
   data.peerDms.push({id:'peer1',name:'客户',status:'active'});
   assert.deepEqual(Array.from(r.forwardDestinations(data, 'private:local-owner:owner:a'), row=>row.group), ['AI 员工','群聊','真人伙伴']);
 });

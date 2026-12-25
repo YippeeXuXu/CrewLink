@@ -20,10 +20,10 @@ export const isDelegationTool = name => definitions.some(d=>d[0]===name);
 // The model cannot choose the sender, caller, audience, parent or return address.
 export function relayScope(ctx) {
   const {actor,employeeId,projectId,roomId,runId,ceiling,allowedAudience,publicAudience,hops,chainRootId,
-    tainted,origin,steps,rootEmployeeIds,ownerTask,foreignSource,assignmentId,delegationReadOnly,ancestors,
+    usesProjectFiles,origin,steps,rootEmployeeIds,ownerTask,foreignSource,assignmentId,delegationReadOnly,ancestors,
     readPublicMaterial,externalOrigin,revisionOf,returnReference,delegationRoot} = ctx;
   return {actor,employeeId,projectId,roomId,runId,ceiling,allowedAudience,publicAudience,hops,chainRootId,
-    tainted,origin,steps,rootEmployeeIds,ownerTask,foreignSource,assignmentId,delegationReadOnly,ancestors,
+    usesProjectFiles,origin,steps,rootEmployeeIds,ownerTask,foreignSource,assignmentId,delegationReadOnly,ancestors,
     readPublicMaterial,externalOrigin,revisionOf,returnReference,delegationRoot};
 }
 
@@ -99,7 +99,7 @@ export class Delegations {
     if (project?.status !== 'active' || ctx.roomId !== ctx.projectId || original?.roomId !== ctx.roomId ||
         (original.authorPrincipalId !== principalOf(ctx.actor) && !original.audience.includes(principalOf(ctx.actor))))
       return {members,targets,waiting};
-    const audience = new Set(ctx.tainted ? ctx.allowedAudience : ctx.publicAudience);
+    const audience = new Set(ctx.usesProjectFiles ? ctx.allowedAudience : ctx.publicAudience);
     const source = {...original,visibility:original.visibilityScope};
     for (const {principalId,role} of project.members) {
       if (!principalId.startsWith('local:')) continue;
@@ -112,7 +112,7 @@ export class Delegations {
           ctx.ancestors?.includes(employeeId) || !audience.has(principalId) || !original.audience.includes(principalId)) continue;
       const cap = this.#store.capabilities(ctx.projectId,principalId);
       if (!cap.canChat || !filterVisibleItems([source],cap).length ||
-          (ctx.tainted && (cap.fileGrant === 'chat_only' || !cap.fileIds.includes(ctx.projectId)))) continue;
+          (ctx.usesProjectFiles && (cap.fileGrant === 'chat_only' || !cap.fileIds.includes(ctx.projectId)))) continue;
       targets.push({employeeId,name:employee.name,role,job:employee.role});
     }
     return {members,targets,waiting,project};
@@ -311,7 +311,7 @@ export class Delegations {
       const visible=message?.audience.includes('local:'+source.employeeId) && message.roomId===source.roomId
         && this.#store.visibleMessages(source.roomId,source.actor,message.messageId).length;
       if (visible) {
-        source.tainted ||= message.visibilityScope==='file_read_required';
+        source.usesProjectFiles ||= message.visibilityScope==='file_read_required';
         source.publicAudience=source.publicAudience.filter(id=>message.audience.includes(id));
         source.allowedAudience=source.allowedAudience.filter(id=>message.audience.includes(id));
       }

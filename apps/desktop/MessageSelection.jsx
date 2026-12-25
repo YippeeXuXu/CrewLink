@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon, Modal, errorText } from './ui.jsx';
 import { copyText } from './clipboard.js';
 import { authorOf, roomOf } from './chat-state.js';
-import { defaultProjectRecipient } from './presentation.js';
+import { canPost } from '../../packages/shared/external-grants.js';
 
 export function selectionText(messages, data) {
   return messages.map(message => {
@@ -18,11 +18,13 @@ export function forwardDestinations(data, roomId) {
   }
   for (const project of data.projects) {
     if (project.status !== 'active') continue;
-    const recipient = defaultProjectRecipient(project, data.employees);
-    if (!recipient) continue;
+    if (project.joinedLinkId) {
+      const link = data.joinedLinks?.find(row => row.id === project.joinedLinkId && row.roomId === project.id);
+      if (!canPost(link?.accessLevel) || !['connected','local_preview'].includes(link.connectionStatus)) continue;
+    }
     const external = project.joinedLinkId || project.members.some(m => /^(peer|human):/.test(m.principalId));
-    rooms.push({ name: project.name, group: '群聊', kind: (external ? '外部项目群' : '项目群') + ' · @' + recipient.name,
-      selection: { projectId: project.id }, targets: [recipient.id] });
+    rooms.push({ name: project.name, group: '群聊', kind: external ? '外部项目群' : '项目群',
+      selection: { projectId: project.id }, targets: [] });
   }
   for (const peer of data.peerDms ?? []) {
     if (peer.status === 'active') rooms.push({ name: peer.name, group: '真人伙伴', kind: '外部伙伴', selection: { kind: 'peer_dm', roomId: peer.id }, targets: [] });
@@ -75,8 +77,8 @@ function ForwardPicker({ messages, data, roomId, onClose, onSent, onForward, onB
   </Modal>;
 }
 
-export default function MessageSelection({ messages, data, roomId, notify, onForward, onDiscuss, onCancel }) {
-  const [forwarding, setForwarding] = useState(false);
+export default function MessageSelection({ direct = false, messages, data, roomId, notify, onForward, onDiscuss, onCancel }) {
+  const [forwarding, setForwarding] = useState(direct);
   const bar = useRef(null);
   useEffect(() => {
     if (forwarding) return;
@@ -88,13 +90,13 @@ export default function MessageSelection({ messages, data, roomId, notify, onFor
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [forwarding, onCancel]);
-  useEffect(() => { bar.current.focus({ preventScroll: true }); }, []);
+  useEffect(() => { if (!direct) bar.current.focus({ preventScroll: true }); }, []);
   async function copy() {
     try { await copyText(selectionText(messages, data)); notify('已复制 ' + messages.length + ' 条消息'); onCancel(); }
     catch { notify('复制未完成，请减少消息后重试。'); }
   }
   return <>
-    <div ref={bar} tabIndex={-1} className="message-selection" role="group" aria-label="多选消息">
+    {!direct && <div ref={bar} tabIndex={-1} className="message-selection" role="group" aria-label="多选消息">
       <span aria-live="polite">已选 {messages.length} 条</span>
       {onDiscuss && <button disabled={!messages.length} onClick={() => {
         onDiscuss(messages); onCancel();
@@ -102,9 +104,9 @@ export default function MessageSelection({ messages, data, roomId, notify, onFor
       <button disabled={!messages.length} onClick={() => setForwarding(true)}><Icon name="send" size={16} />转发</button>
       <button disabled={!messages.length} onClick={copy}><Icon name="copy" size={16} />复制</button>
       <button className="icon-button" aria-label="取消" title="取消" onClick={onCancel}><Icon name="close" size={18} /></button>
-    </div>
-    {forwarding && <ForwardPicker messages={messages} data={data} roomId={roomId} onClose={() => setForwarding(false)}
-      onForward={onForward} onBlocked={text => { setForwarding(false); notify(text); }}
+    </div>}
+    {forwarding && <ForwardPicker messages={messages} data={data} roomId={roomId} onClose={direct ? onCancel : () => setForwarding(false)}
+      onForward={onForward} onBlocked={text => { if (direct) onCancel(); else setForwarding(false); notify(text); }}
       onSent={text => { notify(text); onCancel(); }} />}
   </>;
 }

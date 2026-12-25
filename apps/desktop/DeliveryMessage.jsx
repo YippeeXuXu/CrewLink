@@ -41,7 +41,7 @@ export function useDeliveryActions(message, article, notify) {
     if (working.current) return;
     working.current = true;
     try {
-      const root = article.current?.querySelector('.bubble > .message-text > .message-markdown');
+      const root = article.current?.querySelector('.message-text > .message-markdown');
       if (action === 'selection') await copyText(format);
       else if (action === 'copy' && format === 'plain') await copyPlainMessage(message, article.current, root);
       else if (!root) throw new Error('delivery/empty-message');

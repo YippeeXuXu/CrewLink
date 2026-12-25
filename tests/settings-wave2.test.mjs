@@ -40,8 +40,8 @@ test('employee slider saves an exact employee-only patch, defers drag updates, a
   const buttons = () => nodes(render()).filter(node => node.type === 'button');
   const slider = () => nodes(render()).find(node => node.props.type === 'range').props;
   const readConfirmation = () => nodes(render()).find(node => node.props.role === 'switch')?.props;
-  assert.deepEqual(buttons().map(node => node.props.children), ['只读', '工作区自动', '自动代审', '完全访问', '恢复标准工具集']);
-  assert.equal(slider()['aria-valuetext'], '工作区自动');
+  assert.deepEqual(buttons().map(node => node.props.children), ['只读', '项目文件夹自动', '智能把关', '完全访问', '恢复标准工具集']);
+  assert.equal(slider()['aria-valuetext'], '项目文件夹自动');
   assert.equal(readConfirmation(), undefined);
   const save = buttons()[2].props.onClick();
   assert.equal(buttons()[2].props['aria-pressed'], true);
@@ -73,7 +73,7 @@ test('employee slider saves an exact employee-only patch, defers drag updates, a
   slider().onPointerDown(pointer);
   slider().onChange({ target: { value: '2' } });
   assert.equal(calls.length, 2);
-  assert.equal(slider()['aria-valuetext'], '自动代审');
+  assert.equal(slider()['aria-valuetext'], '智能把关');
   assert.equal(status(), '尚未生效 · 当前为「只读」');
   slider().onPointerUp({ currentTarget: { value: '3' } });
   assert.equal(calls.length, 2);
@@ -101,7 +101,7 @@ test('employee slider saves an exact employee-only patch, defers drag updates, a
   calls[4].pending.resolve({tools:['list_project_files','read_project_file','write_project_file','create_deliverable','read_project_files','search_project_files','edit_project_file']});
   await restore;
   assert.equal(buttons().length,4);
-  assert.equal(slider()['aria-valuetext'],'工作区自动');
+  assert.equal(slider()['aria-valuetext'],'项目文件夹自动');
   assert.equal(nodes(render()).find(node => node.type === 'summary').props.children.filter(Boolean).join(''), '项目工具 · 7/7');
 
   const draftModule = { exports: {} };
@@ -122,7 +122,7 @@ test('employee slider saves an exact employee-only patch, defers drag updates, a
   assert.match(promptText, /确定让林岚.*运行任意程序和联网/);
   nodes(confirm).find(node => node.type === 'button' && node.props.children === '取消').props.onClick();
   assert.equal(draft, undefined);
-  assert.equal(nodes(renderDraft()).find(node => node.type === 'button' && node.props.children === '工作区自动').props['aria-pressed'], true);
+  assert.equal(nodes(renderDraft()).find(node => node.type === 'button' && node.props.children === '项目文件夹自动').props['aria-pressed'], true);
   nodes(renderDraft()).find(node => node.type === 'button' && node.props.children === '完全访问').props.onClick();
   confirm = nodes(renderDraft()).find(node => node.props.role === 'group' && node.props['aria-label'] === '确认完全访问');
   nodes(confirm).find(node => node.type === 'button' && node.props.children === '确认允许').props.onClick();

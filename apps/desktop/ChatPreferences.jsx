@@ -78,19 +78,23 @@ export function ManageCommands({ commands, onChange, close }) {
       await onChange(next);
       setDraft(null);
     }}>
-      <Field label="指令名称" name="name" defaultValue={draft.name} required maxLength={40} pattern="[^\s/]+" />
-      <Field label="模板正文"><textarea name="text" defaultValue={draft.text} required maxLength={4000} rows={6} /></Field>
+      <div className="inset-card inset-rows">
+        <Field label="指令名称" name="name" defaultValue={draft.name} required maxLength={40} pattern="[^\s/]+" />
+        <Field label="模板正文"><textarea name="text" defaultValue={draft.text} required maxLength={4000} rows={6} /></Field>
+      </div>
     </Form> : <div className="chat-command-library">
-      {commands.length ? commands.map(command => <div className="chat-command-row" key={command.name}>
-        <span><strong>/{command.name}</strong><small>{command.text}</small></span>
-        {deleting === command.name ? <>
-          <button type="button" className="danger-outline-button" disabled={busy} aria-label={`确认删除指令 ${command.name}`} onClick={() => deleteCommand(command)}>确认删除</button>
-          <button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleting(null)}>取消</button>
-        </> : <>
-          <button className="icon-button" type="button" disabled={busy || deleting !== null} aria-label={`编辑指令 ${command.name}`} onClick={() => { setError(''); setDraft({ ...command, previous: command.name }); }}><Icon name="edit" size={15} /></button>
-          <button className="icon-button" type="button" disabled={busy || deleting !== null} aria-label={`删除指令 ${command.name}`} onClick={() => { setError(''); setDeleting(command.name); }}><Icon name="close" size={15} /></button>
-        </>}
-      </div>) : <p>暂无常用指令。</p>}
+      <div className="inset-card inset-rows">
+        {commands.length ? commands.map(command => <div className="chat-command-row" key={command.name}>
+          <span><strong>/{command.name}</strong><small>{command.text}</small></span>
+          {deleting === command.name ? <>
+            <button type="button" className="danger-outline-button" disabled={busy} aria-label={`确认删除指令 ${command.name}`} onClick={() => deleteCommand(command)}>确认删除</button>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => setDeleting(null)}>取消</button>
+          </> : <>
+            <button className="icon-button" type="button" disabled={busy || deleting !== null} aria-label={`编辑指令 ${command.name}`} onClick={() => { setError(''); setDraft({ ...command, previous: command.name }); }}><Icon name="edit" size={15} /></button>
+            <button className="icon-button" type="button" disabled={busy || deleting !== null} aria-label={`删除指令 ${command.name}`} onClick={() => { setError(''); setDeleting(command.name); }}><Icon name="close" size={15} /></button>
+          </>}
+        </div>) : <p>暂无常用指令。</p>}
+      </div>
       {error && <p role="alert" className="error">{error}</p>}
       <button type="button" className="secondary-button" disabled={busy || deleting !== null} onClick={() => setDraft({ name: '', text: '' })}><Icon name="plus" size={15} />新建指令</button>
     </div>}

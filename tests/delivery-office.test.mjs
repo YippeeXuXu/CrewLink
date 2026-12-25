@@ -467,6 +467,8 @@ test('joined project historical snapshots follow the live download grant', async
   const view = await f.call('delivery:resolve',target);
   const save = () => f.call('delivery:save',{...target,versionId:view.versionId});
   const open = () => f.call('deliverables:openWith',{...target,versionId:view.versionId});
+  await store.updateProject('a',{allowExternalDownload:false},owner);
+  await assert.rejects(f.call('delivery:resolve',target),{code:'auth/file-access-denied'});
   await assert.rejects(open(),{code:'auth/file-access-denied'});
   await assert.rejects(save(),{code:'auth/file-access-denied'});
   assert.equal(picks,0);

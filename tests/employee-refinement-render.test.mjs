@@ -63,7 +63,7 @@ test('伙伴详情按当前联结显示一种状态，退出后不再显示在�
 
 test('U-169 · 员工编辑与详情按实际继承模型提醒同模型代审，未配置和不同模型分开显示', () => {
   const person={...r.employee,...PERMISSION_PRESETS.auto_review};
-  assert.match(r.person({...person,status:'active'},'other'),/自动代审已生效/);
+  assert.match(r.person({...person,status:'active'},'other'),/智能把关已生效/);
   assert.match(r.person({...person,status:'active'},null),/模型代审未生效.*公开网页仍可自动查阅/);
   for (const render of [r.form,r.person]) {
     assert.match(render(person,'deepseek-chat'),/建议配置不同模型/);
@@ -140,18 +140,19 @@ test('partner dispatch sends the selected identity and reports pending and rejec
 });
 
 test('team rows show the employee and current project phase without model, permission, idle or private text', () => {
-  const rows = r.roster([{runId:'1',employeeId:'designer',roomId:'project',phase:'reading_files',text:'草稿正文',thinking:'思考详情'}]).split('class="team-grid"')[1];
+  const rows = r.roster([{runId:'1',employeeId:'designer',roomId:'project',phase:'reading_files',text:'草稿正文',thinking:'思考详情'}]).split('class="team-grid inset-card inset-rows"')[1];
+  assert.equal(rows.match(/class="employee-card"/g)?.length, 2);
   assert.match(rows, /公司总管.*发消息.*编辑.*查看Clara的资料.*产品设计师.*设计评审 · 正在查看资料.*发消息.*编辑.*Clara的更多操作/s);
-  assert.doesNotMatch(rows, /空闲|未配置模型|工作区自动|草稿正文|思考详情|默认管家的更多操作/);
+  assert.doesNotMatch(rows, /空闲|未配置模型|项目文件夹自动|草稿正文|思考详情|默认管家的更多操作/);
   assert.doesNotMatch(r.roster([]), /正在查看资料|工作中/);
 });
 
 test('employee details distinguish personal approval from project limits and show tool recovery',()=>{
   const html=r.permissions();
-  assert.equal(html.match(/项目限制 · 工作区可写 · 本人确认/g)?.length,1);
+  assert.equal(html.match(/项目限制 · 项目文件夹可写 · 本人确认/g)?.length,1);
   const group = r.permissions(true);
-  assert.match(group, /个人权限.*审批 · 不询问.*本群 · 工作区可写 · 本人确认/s);
-  assert.equal(group.match(/工作区可写 · 本人确认/g)?.length,1);
+  assert.match(group, /个人权限.*审批 · 不询问.*本群 · 项目文件夹可写 · 本人确认/s);
+  assert.equal(group.match(/项目文件夹可写 · 本人确认/g)?.length,1);
   const sameApproval = r.permissions(true,'read_only','workspace_write');
   assert.equal(sameApproval.match(/本人确认/g)?.length,1);
   assert.match(sameApproval,/本群 · 只读/);
@@ -183,7 +184,7 @@ test('new employee starts with template choices and blank option, while editing 
   assert.doesNotMatch(start, /<textarea|class="employee-name-input"/);
   assert.match(edit, /class="employee-name-input"/); assert.match(edit, /随机换个英文名/);
   assert.match(edit, /删除员工/); assert.doesNotMatch(edit, /在岗|停用|<select\b|选择起点/);
-  assert.match(edit, /aria-label="思考强度"[^>]*disabled=""/); assert.match(edit, /当前模型不支持调节/);
+  assert.match(edit, /aria-label="回答深度"[^>]*disabled=""/); assert.match(edit, /当前模型不支持调节/);
   assert.doesNotMatch(r.form({ ...r.employee, id:'steward' }), /删除员工/);
 });
 
@@ -206,10 +207,15 @@ test('template start inherits custom defaults while generating a separate unused
 test('template defaults and personnel views expose configuration without employee state badges', () => {
   assert.match(r.team('templates'), /title="调整默认配置"/);
   const summaries = r.team('templates', Object.entries(PERMISSION_PRESETS).map(([key, policy]) =>
-    ({ key, name:'模板', ...policy })));
-  assert.match(summaries, /只读.*工作区自动.*自动代审.*完全访问/s);
+    ({ key, name:'模板', modelId:'deepseek-v4.1-flash', ...policy })));
+  assert.doesNotMatch(summaries, /只读|项目文件夹自动|智能把关|完全访问|deepseek|通用模型/i);
+  const catalog = r.team('templates');
+  assert.match(catalog, /class="catalog-filters".*class="catalog-grid template-list"/s);
+  for (const label of ['一键聘用','这样吩咐它','调整默认配置']) {
+    assert.equal(catalog.split(label).length - 1, r.data.employeeTemplates.length);
+  }
   const defaults = r.defaults();
-  for (const text of ['模板默认配置', '恢复默认', '保存默认配置', '工作说明', '思考强度']) assert.ok(defaults.includes(text), text);
+  for (const text of ['模板默认配置', '恢复默认', '保存默认配置', '工作说明', '回答深度']) assert.ok(defaults.includes(text), text);
   assert.doesNotMatch(defaults, /同步同岗位现有员工/);
   const matchedDefaults = r.defaults([{ ...r.employee, role: r.data.employeeTemplates[0].role }]);
   assert.match(matchedDefaults, /同步同岗位现有员工（1 位）/);
@@ -225,7 +231,7 @@ test('random name dice renders a native 32 pixel grid at 18 pixel display size',
 
 test('person detail uses the inherited model and normalizes unsupported effort labels', () => {
   for (const [modelId, effort, label] of [
-    ['gpt-6', 'xhigh', '极高'], ['deepseek-v4', 'on', '高'],
+    ['gpt-6', 'xhigh', '极高'], ['deepseek-v4', 'on', '深度'],
     ['claude-sonnet-4', 'xhigh', '默认（由模型决定）'], ['gemini-3-pro', 'none', '关闭思考'],
     ['gpt-4o', 'high', '当前模型不支持调节'],
   ]) assert.ok(r.detail(modelId, effort).includes('<dd>' + label + '</dd>'), modelId);
@@ -238,8 +244,8 @@ test('settings, employee form and detail use the selected account’s declared l
   const config = { ...r.data, providerAccounts, defaultModelConfig: { providerAccountId: 'max', modelId, reasoningEffort: 'max' } };
   for (const [patch, label] of [[{ reasoningEffort: 'inherit' }, '最高'], [{ providerAccountId: 'persistent', modelId, reasoningEffort: 'persistent' }, '持续']]) {
     const html = r.modelForms(config, { ...r.employee, ...patch });
-    assert.match(html, /aria-label="默认思考强度"[^>]*><span>最高<\/span>/);
-    assert.match(html, new RegExp('aria-label="思考强度"[^>]*><span>' + label + '</span>'));
+    assert.match(html, /aria-label="默认回答深度"[^>]*><span>最高<\/span>/);
+    assert.match(html, new RegExp('aria-label="回答深度"[^>]*><span>' + label + '</span>'));
     assert.ok(html.includes('<dd>' + label + '</dd>'));
   }
 });
@@ -281,7 +287,7 @@ test('U-116 · batch form previews the chosen people and changes and submits onl
   assert.equal(render().disabled, true);
   assert.ok(!nodes({props:render()}).some(node => node.props.label?.includes('技能')));
   control('模型选择').onChange({ providerAccountId: 'm', modelId: 'gpt-5' });
-  control('思考强度').onChange('high');
+  control('回答深度').onChange('high');
   control('员工权限').onChange('danger_full_access');
   let form = render();
   assert.equal(form.disabled, true);
@@ -296,7 +302,7 @@ test('U-116 · batch form previews the chosen people and changes and submits onl
   assert.equal(form.disabled, false);
   assert.equal(submitted, undefined);
   const preview = nodes(form.children[1]).map(node => node.props.children).flat().filter(value => typeof value === 'string').join('');
-  assert.match(preview, /Ana、Ben.*GPT-5.*高.*完全访问.*权限上限/);
+  assert.match(preview, /Ana、Ben.*GPT-5.*深度.*完全访问.*权限上限/);
   form.submit();
   assert.deepEqual(submitted, { employeeIds: ['a', 'b'], patch: { providerAccountId: 'm', modelId: 'gpt-5', reasoningEffort: 'high',
     ...PERMISSION_PRESETS.danger_full_access } });

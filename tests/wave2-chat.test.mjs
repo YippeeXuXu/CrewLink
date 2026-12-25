@@ -35,13 +35,13 @@ test('run reducer keeps concurrent turns separate and ignores deltas after termi
   assert.equal(runs.two.text, '另一轮');
 });
 
-test('room and quote helpers target only employee members in project conversations', () => {
+test('room and quote helpers preserve source identity without selecting a recipient', () => {
   assert.equal(roomOf({}), 'private:local-owner:owner:steward');
   assert.equal(roomOf({ employeeId: 'writer' }), 'private:local-owner:owner:writer');
   assert.equal(roomOf({ projectId: 'group', employeeId: 'writer' }), 'group');
   assert.equal(roomOf({ roomId: 'peer-room' }), 'peer-room');
   const project = { members: [{ principalId: 'local:writer' }] };
-  assert.deepEqual(quoteOf(employeeMessage, data, project), { replyTo: { messageId: 'reply', senderName: '写作员工', excerpt: '第一行 第二行' }, target: 'writer' });
+  assert.deepEqual(quoteOf(employeeMessage, data, project), { replyTo: { messageId: 'reply', senderName: '写作员工', excerpt: '第一行 第二行' } });
   assert.equal('target' in quoteOf(employeeMessage, data), false);
   assert.equal('target' in quoteOf(employeeMessage, data, { members: [] }), false);
   const external = { ...employeeMessage, authorPrincipalId: 'human:peer', authorLabel: '外部伙伴' };
@@ -91,9 +91,9 @@ test('process details show the exact recent count, source labels and matches eve
   ] };
   const runs = reduceRunEvent({}, {type:'activity',runId:'one',contextTrace});
   const html = ssrModule.exports.renderTrace(runs.one);
-  assert.match(html,/近期对话 30 条.*按需召回 2 条.*历史消息 · 我.*报价 180 元.*项目记忆.*周二完成.*固定记忆 1 条.*先说结论/s);
+  assert.match(html,/近期对话 30 条.*找到相关记忆 2 条.*历史消息 · 我.*报价 180 元.*项目记忆.*周二完成.*固定记忆 1 条.*先说结论/s);
   assert.doesNotMatch(html,/正在准备回复/);
-  assert.match(ssrModule.exports.renderTrace({ contextTrace:{...contextTrace, windowLimited:true} }), /模型窗口限制.*自动缩减/);
+  assert.match(ssrModule.exports.renderTrace({ contextTrace:{...contextTrace, windowLimited:true} }), /已自动整理前文/);
   assert.match(renderMessage({message:{...employeeMessage,contextTrace},data}),/>过程<\/button>/);
 });
 
@@ -117,7 +117,7 @@ test('U-128 / U-134 · each consecutive employee message shows its author, with 
   for (const grouped of [false, true]) {
     const html = renderMessage({ ...props, grouped });
     assert.match(html, button);
-    assert.match(html, /aria-label="写作员工的头像".*<small>写作员工<\/small><\/button><div class="message-content"/s);
+    assert.match(html, /aria-label="写作员工的头像".*<\/button><div class="message-content"><small class="message-sender"[^>]*>写作员工<\/small><div class="bubble"/s);
   }
   for (const patch of [{ selected:false }, { onAuthor:undefined },
     { message:{ ...employeeMessage, authorPrincipalId:'peer:other:writer', authorLabel:'写作员工' } }]) {
@@ -130,8 +130,8 @@ test('U-134 · grouped human and owner messages keep a non-interactive identity 
     message:{ ...employeeMessage, role:'user', authorPrincipalId, authorLabel:'外部伙伴' } });
   const peer = render('human:peer'), mine = render('local-owner:owner');
   assert.doesNotMatch(peer, /class="message [^"]*\bmine\b/);
-  assert.match(peer, /<div class="message-author">.*aria-label="外部伙伴的头像".*<small>外部伙伴<\/small>/s);
-  assert.match(mine, /class="message [^"]*\bmine\b.*<div class="message-author">.*aria-label="我的称呼的头像".*<small>我的称呼<\/small>/s);
+  assert.match(peer, /<div class="message-author">.*aria-label="外部伙伴的头像".*<\/div><div class="message-content"><small class="message-sender"[^>]*>外部伙伴<\/small><div class="bubble"/s);
+  assert.match(mine, /class="message [^"]*\bmine\b.*<div class="message-author">.*aria-label="我的称呼的头像".*<\/div><div class="message-content"><small class="message-sender"[^>]*>我的称呼<\/small><div class="bubble"/s);
 });
 
 test('empty trace arrays leave no stray zero and reply previews strip basic Markdown', () => {
@@ -152,7 +152,7 @@ test('both message authors render safe Markdown, quotes and files while keeping 
     assert.equal(html.includes('>过程</button>'), role === 'assistant');
     assert.equal((html.match(/class="bubble"/g) ?? []).length, 1);
   }
-  assert.match(renderMessage({ message, data, external: true }), /仅有资料权限的成员可见/);
+  assert.doesNotMatch(renderMessage({ message, data, external: true }), /仅有资料权限的成员可见|visibility-hint/);
   assert.doesNotMatch(renderMessage({ message, data, streaming: true }), /message-actions/);
   assert.equal(renderMessage({ message: { ...message, text: '', attachments: [] }, data }), '');
   assert.match(renderMessage({ message: { ...message, text: '' }, data }), /计划书.docx/);
@@ -177,7 +177,7 @@ test('owner mentions distinguish explicit mentions from self-authored text and e
   assert.equal(mentionsOwner({ ...incoming, authorPrincipalId: 'local-owner:owner' }, '小徐'), false);
   assert.equal(mentionsOwner({ ...incoming, text: 'a@小徐.example' }, '小徐'), false);
   assert.equal(mentionsOwner({ ...incoming, text: '@小徐工' }, '小徐'), false);
-  assert.equal(mentionsOwner({ ...incoming, text: '@所有人' }, '小徐'), false);
+  assert.equal(mentionsOwner({ ...incoming, text: '@所有人' }, '小徐'), true);
 });
 
 const hooks = `let states = [], index = 0, effects = []; export function begin(reset = false) { index = 0; effects = []; if (reset) states = []; } export function useState(initial) { const i = index++; if (!(i in states)) states[i] = initial; return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }]; } export function useRef(initial) { const i = index++; if (!(i in states)) states[i] = { current: initial }; return states[i]; } export const useEffect = fn => effects.push(fn); export const useLayoutEffect = useEffect; export const flush = () => effects.forEach(fn => fn());`;
@@ -359,7 +359,7 @@ test('U-185/186/187 · 目录授权、原始命令和转人工原因可见且不
   const decisions=[];
   const card={key:'command',kind:'approval',onceOnly:true,title:'确认执行本机命令',employeeName:'核对专员',
     commandInfo:{line:'ls -l '+ '甲'.repeat(720),cwd:'/工作目录',network:false,impact:'只读检查'},
-    directories:['/工作目录'],directoryAccess:'执行只读命令',review:'自动代审未生效 · 未配置可用的代审模型'};
+    directories:['/工作目录'],directoryAccess:'执行只读命令',review:'智能把关未生效 · 未配置可用的代审模型'};
   begin();
   const panel=InteractionDock({cards:[card],card,expanded:true,decide:decision=>decisions.push(decision)});
   assert.equal(find(panel,node=>node.type==='code').props.children,card.commandInfo.line);
@@ -500,7 +500,8 @@ test('U-142 · ordinary chat attachments render as one filename in prose or on t
     const html=render(text);
     assert.equal(html.match(/发货通知\.txt/g)?.length,1);
     assert.match(html,/<button type="button" class="message-reference">发货通知\.txt<\/button>/);
-    assert.doesNotMatch(html,/attachment-card|attachment-art|40 B/);
+    assert.doesNotMatch(html,/attachment-card|attachment-art/);
+    assert.match(html,/40 B.*>下载<\/button>/);
   }
   const mixed=render('请查收 发货通知.txt。',[file,{id:'picture',kind:'image',name:'照片.png',size:99}]);
   assert.match(mixed,/class="sent-image".*查看照片.png/);
@@ -509,6 +510,36 @@ test('U-142 · ordinary chat attachments render as one filename in prose or on t
   const ambiguous=render('发货通知.txt',[file,{...file,id:'different'}]);
   assert.equal(ambiguous.match(/class="message-file"/g)?.length,2);
   assert.doesNotMatch(ambiguous,/<p><span class="message-file"/);
+});
+
+test('Phase 1 · 未收齐或禁止下载的附件保留文件名和状态，没有打开或导出入口',()=>{
+  for (const [transferStatus,label] of [['pending','正在接收'],['restricted','禁止外部下载'],['unavailable','附件暂不可用']]) {
+    const file={id:'notice',name:'发货通知.txt',kind:'file',size:40,transferStatus};
+    const html=renderMessage({message:{...employeeMessage,text:'',attachments:[file]},data});
+    assert.match(html,/发货通知[.]txt/);
+    assert.ok(html.includes(label));
+    assert.doesNotMatch(html,/message-reference|另存|打开文件|>下载</);
+    const image=renderMessage({message:{...employeeMessage,text:'',attachments:[{...file,kind:'image'}]},data});
+    assert.ok(image.includes(label));
+    assert.doesNotMatch(image,/sent-image|message-reference|>下载<|<img/);
+  }
+});
+
+test('U-217 · 下载先核对原消息版本，禁下载时文件与图片均没有操作', async () => {
+  const calls = [];
+  const {begin,Message}=fixture({searchInvoke:(channel,payload)=>{
+    calls.push([channel,payload]); return {versionId:'verified'};
+  }});
+  const file={id:'id',kind:'file',name:'同名.pdf',size:80};
+  const message={...employeeMessage,text:'',attachments:[file]};
+  begin(true);
+  const tree=Message({message,data});
+  await find(tree,node=>node.type==='button' && node.props.children==='下载').props.onClick();
+  const target={roomId:'project',messageId:'reply',kind:'attachment',attachmentId:'id'};
+  assert.deepEqual(structuredClone(calls),[['delivery:resolve',target],['delivery:save',{...target,versionId:'verified'}]]);
+  const html=renderMessage({message:{...message,attachments:[file,{...file,id:'image',kind:'image'}]},data,downloadBlocked:true});
+  assert.equal(html.match(/禁止外部下载/g)?.length,2);
+  assert.doesNotMatch(html,/sent-image|message-reference|>下载<|打开方式/);
 });
 
 test('U-142 · same-name attachment clicks and quotes keep the original message, attachment and version',()=>{
@@ -541,8 +572,12 @@ test('U-166 · project actions appear only on names in this reply and never list
     const output = render(text);
     assert.equal(output.match(/清单.xlsx/g)?.length,1);
     assert.equal(output.match(/aria-label="打开方式"/g)?.length,1);
-    assert.match(output, /class="message-file"><button [^>]*>清单.xlsx<\/button><span class="delivery-split">/);
+    assert.match(output, /class="message-file">.*<button [^>]*>清单.xlsx<\/button>.*>下载<\/button><span class="delivery-split">/);
   }
+  const standalone = render('已整理。\n\n`deliverables/清单.xlsx`');
+  assert.match(standalone, /<div class="bubble"><p>已整理。<\/p><\/div><p><span class="message-file">/);
+  assert.equal(standalone.match(/清单.xlsx/g)?.length, 1);
+  assert.match(render('见 清单.xlsx。'), /<div class="bubble"><p>见 <span class="message-file">/);
   assert.doesNotMatch(render('其他轮次的 清单.xlsx', []), /打开方式|message-file/);
   const selecting = desktop.exports.renderMessage({data, references, selected:false,
     message:{...employeeMessage, text:'已交付 清单.xlsx', deliveryPaths:[path]}});

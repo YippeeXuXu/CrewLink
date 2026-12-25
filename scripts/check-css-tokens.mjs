@@ -37,7 +37,7 @@ const sources = filesToCheck.filter(file => file.endsWith('.css'));
 const scripts = filesToCheck.filter(file => /\.jsx?$/.test(file));
 const icons = new Map();
 const retired = /(?:^|[.\s])(?:info-tooltip|heatmap-scroll|usage-bar-scroll|asr-privacy|mcp-actions)(?![\w-])/;
-const gridUsers = new Set(['SchedulesPanel.jsx', 'SkillsPanel.jsx']);
+const gridUsers = new Map([['SchedulesPanel.jsx','settings-card-grid'], ['SkillsPanel.jsx','catalog-grid'], ['Team.jsx','catalog-grid']]);
 const classNames = element => {
   const value = element.attributes.find(attr => attr.name?.name === 'className')?.value;
   const literal = value?.value ?? value?.expression?.value;
@@ -55,7 +55,9 @@ for (const file of scripts) {
       const report = reason => errors.push(path + ':' + node.loc.start.line + ': ' + reason);
       if (classes.some(name => retired.test(name))) report('retired helper or scroll wrapper, use shared controls');
       if (classes.includes('settings-pane') && has('data-form')) report('use the shared settings content width');
-      if (classes.includes('settings-card-grid')) gridUsers.delete(path);
+      const grid = gridUsers.get(path);
+      const listClass = element.attributes.find(attr => attr.name?.name === 'listClass')?.value?.value;
+      if (grid && (classes.includes(grid) || (tag === 'TemplateBrowser' && listClass?.split(' ').includes(grid)))) gridUsers.delete(path);
       const open = element.attributes.find(attr => attr.name?.name === 'open');
       if (classes.includes('settings-disclosure') && (tag !== 'details' || (open && open.value?.expression?.value !== false)))
         report('settings details must start collapsed');
@@ -73,8 +75,11 @@ for (const file of scripts) {
       nativeSelects++;
       errors.push(`${path}:${node.loc.start.line}: replace native <select> with a shared Select.jsx component`);
     }
-    if (path !== 'settings-search.js' || node.type !== 'VariableDeclarator' || node.id.name !== 'settingsSections') return;
-    for (const section of node.init?.elements ?? []) {
+    if (path !== 'settings-search.js' || node.type !== 'VariableDeclarator' || !['profileEntry','settingsSections','advancedSections'].includes(node.id.name)) return;
+    const expected = { profileEntry: 1, settingsSections: 3, advancedSections: 5 }[node.id.name];
+    const entries = expected === 1 ? [node.init] : node.init?.elements ?? [];
+    if (entries.length !== expected) errors.push(node.id.name + ': expected ' + expected + ' navigation entries');
+    for (const section of entries) {
       const fields = section?.properties ?? [];
       const read = key => fields.find(field => field.key?.name === key)?.value?.value;
       const icon = read('icon'), label = read('label');
@@ -85,12 +90,12 @@ for (const file of scripts) {
     }
   });
 }
-for (const path of gridUsers) errors.push(path + ': use .settings-card-grid');
+for (const [path, grid] of gridUsers) errors.push(path + ': use .' + grid);
 if (!modalBody) errors.push('ui.jsx: expected div.modal-body > fieldset.modal-fieldset[disabled]');
-if (icons.size !== 13) errors.push('settings-search.js: expected 13 distinct navigation icons');
+if (icons.size !== 9) errors.push('settings-search.js: expected 8 distinct section icons and a unique profile edit icon');
 console.log(`UI audit: ${scripts.length} JS/JSX files, native <select>: ${nativeSelects}, unique settings icons: ${icons.size}`);
 const gridColumns = new Set(), weekTracks = new Set();
-let sharedWidth = false, sharedControls = false, modalScroll = false, skillSummary = false;
+let catalogGrid = false, catalogScroll = false, sharedWidth = false, sharedControls = false, modalScroll = false, skillSummary = false;
 for (const file of sources) {
   const css = postcss.parse(await readFile(file, 'utf8'), { from: file });
   css.walkRules(rule => {
@@ -105,9 +110,14 @@ for (const file of sources) {
     const { prop, parent } = decl, value = decl.value.replace(/\s+/g, '');
     const selectors = parent.selectors ?? [];
     const fail = message => errors.push(location + ': ' + message);
-    if (prop === '--settings-content-width' && (parent.selector !== ':root' || value !== '100%'))
-      fail('define --settings-content-width once on :root at 100%');
-    if (prop === 'overflow-x' && /^(auto|scroll)$/.test(value)) fail('reflow content instead of horizontal scrolling');
+    if (prop === '--settings-content-width' && (parent.selector !== ':root' || value !== '680px'))
+      fail('define --settings-content-width once on :root at 680px');
+    if (prop === 'overflow-x' && /^(auto|scroll)$/.test(value)) {
+      if (parent.selector === '.catalog-filters' && value === 'auto') catalogScroll = true;
+      else fail('reflow content instead of horizontal scrolling');
+    }
+    if (prop === 'grid-template-columns' && parent.selector === '.catalog-grid' && parent.parent.type === 'root')
+      catalogGrid = value === 'repeat(auto-fill,minmax(260px,1fr))';
     for (const selector of selectors) {
       if (selector === '.skill-description' && prop === '-webkit-line-clamp') skillSummary = value === '2';
       if (/^\.(?:settings-(?:pane|body|main)|general-settings|profile-settings|profile-spaces|(?:skills|schedule|usage|knowledge|exchange|companion|mcp)-panel)$/.test(selector)
@@ -158,12 +168,13 @@ for (const file of sources) {
     const token = /^var\((--[\w-]+)\)$/.exec(decl.value)?.[1];
     const pixels = tokens.get(aliases.get(token) ?? token);
     if (font && /^(?:\d*\.)?\d+px$/.test(decl.value) && parseFloat(decl.value) < 12) below12++;
-    if (pixels === undefined) errors.push(`${location}: ${decl.prop}: ${decl.value} is outside the token scale`);
+    if (pixels === undefined || (font && pixels > 20)) errors.push(`${location}: ${decl.prop}: ${decl.value} is outside the token scale`);
     else (font ? seenSizes : seenRadii).add(pixels);
   });
 }
 if (!themes.light.has('--settings-content-width') || !sharedWidth) errors.push('Missing common settings content width');
 if (!sharedControls || !modalScroll) errors.push('Missing shared input surface or modal body scroll');
+if (!catalogGrid || !catalogScroll) errors.push('Missing 260px catalog grid or horizontal category strip');
 if (weekTracks.size !== 2 || gridColumns.size !== 3 || !skillSummary) errors.push('Missing aligned heatmap, responsive 3/2/1 grid or two-line skill summary');
 for (const token of [...scale.keys(), ...aliases.keys()]) if (!definitions.has(token)) errors.push(`Missing token ${token}`);
 for (const token of new Set([...themes.dark.keys(), ...themes.system.keys()])) {

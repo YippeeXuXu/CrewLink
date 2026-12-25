@@ -12,7 +12,7 @@ export function chatSubmission(selection, targets, draft, triggerMessageId) {
   return { ...selection, ...target, text: draft.text, triggerMessageId,
     ...(draft.vision ? {vision:draft.vision} : {}),
     attachments: draft.attachments.map(({ id }) => ({ id })), ...(draft.replyTo?.messageId && { replyTo: { messageId: draft.replyTo.messageId } }),
-    ...(draft.replyTo?.delivery && { delivery: draft.replyTo.delivery }),
+    ...(targets.length && draft.replyTo?.delivery && { delivery: draft.replyTo.delivery }),
     ...(targets.length ? { waitForAll: true } : {}),
   };
 }

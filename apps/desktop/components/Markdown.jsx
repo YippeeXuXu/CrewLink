@@ -326,5 +326,19 @@ export default function Markdown({ text = '', actions }) {
   references.actions = actions;
   if (actions?.attachment) references.used = new Set();
   const blocks = markdownBlocks(lines,0,references);
-  return <><div className="message-markdown">{blocks}</div>{actions?.remaining?.(references.used)}</>;
+  const remaining = actions?.remaining?.(references.used);
+  if (actions?.separateFiles) {
+    // Only detach whole trailing file paragraphs. Inline mentions keep their original position.
+    let end = blocks.length;
+    while (end > 0) {
+      const block = blocks[end - 1], children = block.props.children;
+      if (block.type !== 'p' || children.length !== 1 || children[0]?.props?.className !== 'message-file') break;
+      end--;
+    }
+    return <><div className="message-markdown">
+      {end > 0 && <div className="bubble">{blocks.slice(0,end)}</div>}
+      {blocks.slice(end)}
+    </div>{remaining}</>;
+  }
+  return <><div className="message-markdown">{blocks}</div>{remaining}</>;
 }

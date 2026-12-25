@@ -1,5 +1,5 @@
 import { HISTORY_SCOPES } from '../packages/shared/history-scope.js';
-import { EXTERNAL_ACCESS_LEVELS } from '../packages/shared/external-grants.js';
+import { EXTERNAL_ACCESS_VALUES } from '../packages/shared/external-grants.js';
 import { CHAT_LIMITS, COORDINATION_MODES } from '../packages/shared/collaboration-limits.js';
 import { safeExternalUrl } from '../packages/shared/external-url.js';
 import { isUpdateUrl, isUpdateVersion } from '../packages/runtime/hot-updater.mjs';
@@ -117,7 +117,7 @@ const projectId = { projectId: ident };
 const member = { ...projectId, employeeId: ident };
 const memberRole = choice(['coordinator', 'executor', 'member']);
 const projectPermissions = { sandboxLimit: optional(choice(['inherit','read_only','workspace_write'])), allowAutoReview: optional({type:'boolean'}) };
-const externalAccess = choice(EXTERNAL_ACCESS_LEVELS);
+const externalAccess = choice(EXTERNAL_ACCESS_VALUES);
 const historyScope = optional(choice(HISTORY_SCOPES));
 const visionBinding = object({employeeId:ident,accountId,modelId:str(256),baseUrl:str(2048)});
 const attachmentInput = { ...object({ id: optional(ident), path: optional(str(4096)), name: optional(str(255)), mime: optional(str(255)), size: optional({ type: 'number', integer: true, minimum: 0, maximum: 52428800 }) }), validate: value => Boolean(value.id) !== Boolean(value.path) };

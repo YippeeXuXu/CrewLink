@@ -3,32 +3,24 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import PersonDetail from './PersonDetail.jsx';
 import { phaseLabels, roomOf } from './chat-state.js';
 import { TemplateDefaultsForm } from './EmployeeForm.jsx';
-import { Avatar, Icon, Modal, errorText } from './ui.jsx';
-import { employeeRole, friendlyModelName } from './presentation.js';
+import { Avatar, Modal, errorText } from './ui.jsx';
+import { employeeRole, starterPrompts } from './presentation.js';
 import TemplateBrowser from './components/TemplateBrowser.jsx';
 import { templateCategory } from '../../packages/shared/template-match.js';
-import { permissionPreset } from '../../packages/shared/employee-permissions.js';
-import { TeamBatchForm, TeamFilters, teamFilter, permissionLabels } from './TeamBatch.jsx';
+import { TeamBatchForm, TeamFilters, teamFilter } from './TeamBatch.jsx';
 
-const tiers = { fast: '快速模型', default: '通用模型', reasoning: '推理模型' };
 function TemplateCard({ template, hiring, onEdit, onHire }) {
-  const model = template.modelId || template.recommendedModel?.modelId || tiers[template.modelTier];
-  const settings = [friendlyModelName(model), permissionLabels[permissionPreset(template)]].filter(Boolean);
-  const details = settings.join(' · ');
   const summary = template.summary || template.role;
   return <article className="template-card">
     <header>
       <button className="template-avatar-button" type="button" title="调整默认配置" aria-label={`调整${template.name}默认配置`} onClick={onEdit}>
         <Avatar avatarPreset={template.avatarPreset} avatarTone={template.avatarTone} avatarImage={template.avatarImage} name={template.name} size={40} />
       </button>
-      <div><h3 title={template.name}>{template.name}</h3><span>{templateCategory(template)}</span></div>
-      <button type="button" className="secondary-button" disabled={hiring !== null} onClick={onHire}>{hiring === template.key ? '聘用中…' : '聘用'}</button>
+      <div><h3 title={template.name}>{template.name}</h3><span className="ui-tag">{templateCategory(template)}</span></div>
+      <button type="button" className="secondary-button" disabled={hiring !== null} onClick={onHire}>{hiring === template.key ? '聘用中…' : '一键聘用'}</button>
     </header>
     <p title={summary}>{summary}</p>
-    <button type="button" className="template-settings" title={details} aria-label={`${template.name}默认配置，${details}`} onClick={onEdit}>
-      <Icon name="settings" size={14} />
-      <span>{details}</span>
-    </button>
+    <span className="catalog-example">这样吩咐它「{starterPrompts(template)[0]}」</span>
   </article>;
 }
 export default function Team({ data, work = data.activeRuns ?? [], reviewOptions, mutate, edit, openRoom, notify, initialSearch = '', tab = 'team' }) {
@@ -73,15 +65,16 @@ export default function Team({ data, work = data.activeRuns ?? [], reviewOptions
     } catch (error) { notify(errorText(error)); }
     finally { setUndoBusy(false); }
   }
-  async function hire(templateKey) {
+  async function hire(template) {
+    const templateKey = template.key;
     setHiring(templateKey);
     try {
-      await mutate('employee:applyTemplate', { templateKey });
-      notify('员工已入职');
+      const person = await mutate('employee:applyTemplate', { templateKey });
+      openRoom({ employeeId:person.id }, { firstDraft:starterPrompts(template)[0] });
     } catch (error) { notify(errorText(error)); }
     finally { setHiring(null); }
   }
-  return <div className="team-layout" id="team-panel" role="tabpanel" aria-labelledby={`team-tab-${tab}`}>
+  return <div className="team-layout" id="team-panel" role="tabpanel" aria-labelledby="team-tab-team">
     <div className="page-content team-page">
     {tab === 'team' ? <>
       <div className="team-batch-bar">
@@ -97,7 +90,7 @@ export default function Team({ data, work = data.activeRuns ?? [], reviewOptions
           </>}
         </div>
       </div>
-      <div className="team-grid">{employees.map(employee => {
+      <div className="team-grid inset-card inset-rows">{employees.map(employee => {
         const runs = work.filter(run => run.employeeId === employee.id);
         const identity = <>
           <Avatar {...employee} size={36} />
@@ -128,9 +121,9 @@ export default function Team({ data, work = data.activeRuns ?? [], reviewOptions
       {configuring && <TeamBatchForm data={data} employees={chosen} onClose={() => setConfiguring(false)} onApply={apply} />}
     </>
     : <section className="template-section" aria-label="岗位模板库">
-      <TemplateBrowser templates={data.employeeTemplates} filter={filter} onFilter={setFilter} listClass="template-list">
+      <TemplateBrowser templates={data.employeeTemplates} filter={filter} onFilter={setFilter} listClass="catalog-grid template-list">
         {template => <TemplateCard key={template.key} template={template} hiring={hiring}
-          onEdit={() => setEditingTemplate(template)} onHire={() => hire(template.key)} />}
+          onEdit={() => setEditingTemplate(template)} onHire={() => hire(template)} />}
       </TemplateBrowser>
     </section>}
     {deleting && <Modal title="删除员工" onClose={() => !deleteBusy && setDeleting(null)}><p>删除{deleting.name}？将从项目群与对话列表移除，历史用量记录保留。</p><div className="form-footer"><button className="secondary-button" disabled={deleteBusy} onClick={() => setDeleting(null)}>取消</button><button className="primary-button danger-button" disabled={deleteBusy} onClick={async () => { setDeleteBusy(true); try { await mutate('employee:delete', { employeeId: deleting.id }); setDeleting(null); } catch (error) { setDeleteError(errorText(error)); } finally { setDeleteBusy(false); } }}>确认删除</button></div>{deleteError && <p className="error" role="alert">{deleteError}</p>}</Modal>}

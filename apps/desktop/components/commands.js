@@ -1,7 +1,7 @@
 import { taskKeywords } from '../../../packages/shared/template-match.js';
-import { rankedMatches, settingsSections } from '../settings-search.js';
+import { rankedMatches, allSettings, officeSections } from '../settings-search.js';
 
-export const modules = ['消息', '团队', '联结'];
+export const modules = ['消息', '工作台', '团队', '外部协作'];
 export const modifier = /Mac/.test(globalThis.navigator?.platform) ? '⌘' : 'Ctrl+';
 
 export function shortcut(event) {
@@ -10,7 +10,7 @@ export function shortcut(event) {
   if (key === 'k') return 'palette';
   if (event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[role="textbox"]')) return;
   return ({ f: 'search', '\\': 'panel', ',': 'settings', arrowup: 'previous', arrowdown: 'next' })[key]
-    ?? (/^[1-3]$/.test(key) ? modules[Number(key) - 1] : undefined);
+    ?? (/^[1-4]$/.test(key) ? modules[Number(key) - 1] : undefined);
 }
 
 export function commandList(rooms, { openRoom, openModal, navigate, project, templates = [], openTemplate }) {
@@ -24,14 +24,17 @@ export function commandList(rooms, { openRoom, openModal, navigate, project, tem
       id:'permissions:'+project.id, label:'群权限', group:project.name, icon:'settings', keywords:project.name+' 项目设置',
       run:()=>openModal({type:'project-settings'}),
     }] : []),
-    ...settingsSections.map(({ label, display, icon, keywords }) => ({
+    ...allSettings.map(({ label, display, icon, keywords }) => ({
       id: 'settings:' + label, label: '打开' + (display ?? label), display: display ?? label, icon, keywords, group: '设置', run: settings(label),
     })),
+    ...officeSections.map(({label, page, icon, keywords}) => ({
+      id: 'settings:' + label, label: '打开' + label, display: label, group: page, icon, keywords, run: settings(label),
+    })),
     ...modules.map((label, index) => ({
-      id: 'nav:' + label, label, icon: ['message','team','link'][index], hint: modifier + (index + 1), run: () => navigate(label),
+      id: 'nav:' + label, label, keywords: label === '外部协作' ? '联结' : '', icon: ['message','apps','team','link'][index], hint: modifier + (index + 1), run: () => navigate(label),
     })),
     ...templates.map(template=>({
-      id:'template:'+template.key, label:template.name, group:'岗位模板', icon:'team', reason:template.role,
+      id:'template:'+template.key, label:template.name, display:template.key, group:'岗位模板', icon:'team', reason:template.role,
       keywords:taskKeywords(template), run:()=>openTemplate(template),
     })),
     ...rooms.map(({ key, selection, entity, subtitle }) => ({

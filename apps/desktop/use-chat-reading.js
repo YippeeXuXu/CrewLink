@@ -42,7 +42,7 @@ function visibleMessage(scroller) {
   return bounds && { node: items[first], offset: bounds.top - viewport.top, height: bounds.height };
 }
 
-export function useChatReading({ roomId, firstUnread, messages, ready, active, panel, layoutVersion, positions, onRead, newer }) {
+export function useChatReading({ startAtTop = false, roomId, firstUnread, messages, ready, active, panel, layoutVersion, positions, onRead, newer }) {
   const scroll = useRef(), content = useRef(), placedElement = useRef(null);
   const anchor = useRef();
   const match = useRef();
@@ -157,17 +157,17 @@ export function useChatReading({ roomId, firstUnread, messages, ready, active, p
         // A shorter rewrapped message must still have a visible line.
         const retained = offset <= -bounds.height ? Math.min(0, 20 - bounds.height) : offset;
         element.scrollTop += bounds.top - element.getBoundingClientRect().top - retained;
-      } else if (position.following || (!restoring && previous?.panel !== panel && previous?.bottom)) element.scrollTop = element.scrollHeight;
+      } else if (position.following || (!restoring && previous?.panel !== panel && previous?.bottom)) element.scrollTop = startAtTop ? 0 : element.scrollHeight;
       else if (restoring) element.scrollTop = position.top;
     }
     placedElement.current = element;
     measure(element, entry ? undefined : position.following);
-  }, [active, ready, roomId, firstUnread, messages, panel, layoutVersion,newer]);
+  }, [active, ready, roomId, firstUnread, messages, panel, layoutVersion,newer,startAtTop]);
 
   function followLayout() {
     const element = scroll.current;
     if (element && placedElement.current === element && position.following) {
-      element.scrollTop = element.scrollHeight;
+      element.scrollTop = startAtTop ? 0 : element.scrollHeight;
       position.top = element.scrollTop;
     }
   }
@@ -187,7 +187,7 @@ export function useChatReading({ roomId, firstUnread, messages, ready, active, p
     if (target) observer.observe(target);
     if (position.clipped) observer.observe(anchor.current.visible.node);
     return () => observer.disconnect();
-  }, [roomId, active, ready, messages, panel, display.clipped, display.targetId, newer]);
+  }, [roomId, active, ready, messages, panel, display.clipped, display.targetId, newer, startAtTop]);
 
   function locate(messageId, block = 'center', query) {
     const element = scroll.current;

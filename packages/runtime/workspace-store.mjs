@@ -1,7 +1,7 @@
 import { publicMember, publicMessage, publicText, isPublicHistory } from './partner-public.mjs';
 import { DEFAULT_TRANSCRIPTION, transcriptionConfig, transcriptionEndpoint } from '../shared/meeting-transcription.js';
 import { HISTORY_SCOPES, historyFields } from '../shared/history-scope.js';
-import { canPost, canAssign } from '../shared/external-grants.js';
+import { canPost, canAssign, DEFAULT_EXTERNAL_ACCESS } from '../shared/external-grants.js';
 import { CHAT_LIMITS, COORDINATION_MODES, DEFAULT_COORDINATION_MODE } from '../shared/collaboration-limits.js';
 import { SchedulerStore } from './scheduler-store.mjs';
 import { employeePolicy, projectPolicy, limitEmployeePolicy, migratePermission, normalizeExternalGrant, patchExternalGrant } from './permission-policy.mjs';
@@ -145,6 +145,7 @@ export class WorkspaceStore {
       });
       if (table === 'joined_links' && !columns.has('joinedSeq')) this.#db.exec('ALTER TABLE joined_links ADD COLUMN joinedSeq INTEGER NOT NULL DEFAULT 0');
       if (!columns.has('accessLevel')) this.#db.exec(`ALTER TABLE ${table} ADD COLUMN accessLevel TEXT`);
+      if (!columns.has('allowExternalDownload')) this.#db.exec(`ALTER TABLE ${table} ADD COLUMN allowExternalDownload INTEGER NOT NULL DEFAULT 0`);
       if (!columns.has('transportChannel')) this.#db.exec(`ALTER TABLE ${table} ADD COLUMN transportChannel TEXT NOT NULL DEFAULT 'p2p'`);
       if (!columns.has('allowBrowserGuestFallback')) this.#db.exec(`ALTER TABLE ${table} ADD COLUMN allowBrowserGuestFallback INTEGER NOT NULL DEFAULT 0`);
     }
@@ -530,12 +531,15 @@ export class WorkspaceStore {
     // changes, removals and old rooms created before roster sync existed.
     if (row?.joinedLinkId && row.status === 'active' && this.#nodeIdentity) {
       const joined = this.#getLink('joined_links',row.joinedLinkId);
+      row.allowExternalDownload = joined?.allowExternalDownload === true;
       const link = joined?.outgoingLinkId && this.#getLink('outgoing_links',joined.outgoingLinkId);
       const host = link?.projectId && this.#get('projects',link.projectId);
       if (host && host.status === 'active') this.#replaceRoster(row,joined.broughtEmployeeIdsJson,this.#hostRoster(host,joined));
     }
     return row ? {
-    ...fieldsOf(row, 'id name localDir status ownerPrincipalId members joinedLinkId external'), coordinationMode: row.coordinationMode ?? 'coordinator_summary', ...migrateProjectPolicy(row), allowExternalDownload: row.allowExternalDownload ?? false, goal: row.goal ?? '', description: row.description ?? '', grants: Object.fromEntries(Object.entries(row.grants ?? {}).map(([key, grant]) => [key, normalizeExternalGrant(grant)])), kind: 'project_group', workspaceDir: row.workspaceDir ?? row.localDir } : null; }
+    ...fieldsOf(row, 'id name localDir status ownerPrincipalId members joinedLinkId external'), coordinationMode: row.coordinationMode ?? 'coordinator_summary', ...migrateProjectPolicy(row), allowExternalDownload: row.allowExternalDownload ?? false, goal: row.goal ?? '',
+    description: [...new Set([row.description, row.background].filter(value => typeof value === 'string' && value))].join('\n\n'),
+    grants: Object.fromEntries(Object.entries(row.grants ?? {}).map(([key, grant]) => [key, normalizeExternalGrant(grant)])), kind: 'project_group', workspaceDir: row.workspaceDir ?? row.localDir } : null; }
   getProject(key) { return this.#project(this.#get('projects', id(key))); }
   listProjects() { return this.#db.prepare('SELECT data FROM projects ORDER BY rowid').all().map(x => this.#project(JSON.parse(x.data))); }
   listProjectMembers(key) { return this.getProject(key)?.members ?? []; }
@@ -574,7 +578,7 @@ export class WorkspaceStore {
     });
     const localDir = input.workspaceDir || input.localDir || this.#createProjectDirectory(input.name ?? key);
     const row = { id: key, name: input.name ?? key, kind: 'project_group', localDir, workspaceDir: localDir, status: input.status ?? 'active',
-      ...projectPolicy(input), coordinationMode: input.coordinationMode ?? DEFAULT_COORDINATION_MODE, allowExternalDownload: input.allowExternalDownload ?? false, goal: input.goal ?? '', description: input.description ?? '',
+      ...projectPolicy(input), coordinationMode: input.coordinationMode ?? DEFAULT_COORDINATION_MODE, allowExternalDownload: input.allowExternalDownload ?? true, goal: input.goal ?? '', description: input.description ?? '',
       ownerPrincipalId, members: [{ principalId: ownerPrincipalId, role: 'coordinator' }, ...(input.includeSteward === true ? [{ principalId: 'local:steward', role: 'member' }] : []), ...members], grants: {} };
     this.#validateProject(row);
     mkdirSync(row.localDir, { recursive: true, mode: 0o700 });
@@ -621,6 +625,7 @@ export class WorkspaceStore {
               if (joined) {
                 const next = this.#putLink('joined_links', { ...joined, allowExternalDownload: row.allowExternalDownload }, actor);
                 if (next.shareHistory) this.#syncHistory(row,next,actor);
+                if (next.allowExternalDownload) this.#restoreLocalFiles(row,next,peer);
               }
             }
           }
@@ -734,7 +739,7 @@ export class WorkspaceStore {
       canInvokeEmployees: Boolean(active && (local || canAssign(grant?.accessLevel))),
       canModifyOriginal: Boolean(active && fileGrant === 'read_and_deliver' && (local || canAssign(grant?.accessLevel))),
       roomIds: active ? [projectId] : [], fileIds: fileGrant !== 'chat_only' ? [projectId] : [], fileGrant,
-      isOwner: Boolean(active && local), allowExternalDownload: Boolean(active && (owner || (grant?.allowExternalDownload && (joined || row.allowExternalDownload)))),
+      isOwner: Boolean(active && local), allowExternalDownload: Boolean(active && fileGrant !== 'chat_only' && (owner || (grant?.allowExternalDownload && (joined || row.allowExternalDownload)))),
     };
   }
   configureNodeIdentity(identity, actor) {
@@ -813,7 +818,10 @@ export class WorkspaceStore {
     if (localOnly) {
       try { localOnly = !this.#parseInvite(row.inviteCode).ticket; } catch { /* A legacy record remains revocable. */ }
     }
-    return { ...row, ...(localOnly && {localOnly:true}), ...historyFields(row), ...normalizeExternalGrant({ ...row, accessLevel: row.accessLevel ?? undefined, allowExternalDownload: Boolean(row.allowExternalDownload) }), allowExternalDownload: Boolean(row.allowExternalDownload), allowBrowserGuestFallback: Boolean(row.allowBrowserGuestFallback),
+    const grant = normalizeExternalGrant({ ...row, allowExternalDownload: Boolean(row.allowExternalDownload) });
+    return { ...row, ...(localOnly && {localOnly:true}), ...historyFields(row), ...grant,
+      allowExternalDownload: grant.allowExternalDownload && grant.fileGrant !== 'chat_only',
+      allowBrowserGuestFallback: Boolean(row.allowBrowserGuestFallback),
       ...(table === 'outgoing_links' ? { joinedPeersJson: JSON.parse(row.joinedPeersJson) } : { broughtEmployeeIdsJson: JSON.parse(row.broughtEmployeeIdsJson) }) };
   }
   #getLink(table, key) { return this.#linkRow(table, this.#db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(id(key))); }
@@ -843,7 +851,7 @@ export class WorkspaceStore {
     const project = input.kind === 'project_group' ? this.getProject(input.projectId) : null;
     if (input.kind === 'project_group' && (!project || project.joinedLinkId || project.status !== 'active' || project.ownerPrincipalId !== principalOf(actor))) throw new CrewLinkError('auth/project-owner-required');
     const grant = project
-      ? normalizeExternalGrant({ accessLevel: input.accessLevel ?? 'read_only', allowExternalDownload: project.allowExternalDownload })
+      ? normalizeExternalGrant({ accessLevel: input.accessLevel ?? DEFAULT_EXTERNAL_ACCESS, allowExternalDownload: project.allowExternalDownload })
       : normalizeExternalGrant({ accessLevel: 'chat_only', ...input, allowExternalDownload: false });
     this.#validateLinkGrant(grant);
     const label = this.#redactPartner(publicText(input.label ?? project?.name ?? '伙伴私聊'));
@@ -890,6 +898,7 @@ export class WorkspaceStore {
       if (p.ticket !== undefined && (typeof p.ticket !== 'string' || !/^endpoint[a-z0-9]+$/.test(p.ticket))) throw new Error();
       if (p.historyScope !== undefined && !HISTORY_SCOPES.includes(p.historyScope)) throw new Error();
       if (p.shareHistory !== undefined && typeof p.shareHistory !== 'boolean') throw new Error();
+      if (p.kind === 'project_group' && p.allowExternalDownload === undefined) p.allowExternalDownload = false;
       this.#validateLinkGrant(p); return p;
     } catch { throw new CrewLinkError('link/invalid-code'); }
   }
@@ -948,13 +957,60 @@ export class WorkspaceStore {
   }
   #copyPublic(m, room, authorPrincipalId, grant, actor, messageId) {
     const system = m.systemEvent === 'member_joined';
-    const safe = system ? {text:publicText(m.text), attachments:[]} : publicMessage(m,grant);
+    const safe = system ? {text:publicText(m.text)} : publicMessage(m);
     if (!safe || (messageId && this.getMessage(messageId))) return;
-    const text = [safe.text,...safe.attachments.map(file => '附件 · ' + file.name)].filter(Boolean).join('\n');
-    return this.appendMessage({ roomId:room.id, messageId, role:m.role, systemEvent:m.systemEvent,
-      text:this.#redactPartner(text), authorPrincipalId, authorLabel:this.#redactPartner(publicText(m.authorLabel)),
-      audience:room.members.map(row => row.principalId), visibilityScope:'room_public', linkMirror:true },actor);
+    const attachments = [], lines = [safe.text];
+    for (const file of system ? [] : m.attachments ?? []) {
+      const meta = publicMessage({...m,text:'',attachments:[file]})?.attachments[0];
+      if (!meta) continue;
+      if (this.#mirrorAttachment && (!room.joinedLinkId || (grant.allowExternalDownload && grant.fileGrant !== 'chat_only'))) {
+        try {
+          const copy = this.#mirrorAttachment(m.roomId,room.id,file.id);
+          if (copy) {
+            // Project the verified room reference, never the sender's retained text or OCR.
+            attachments.push({...fieldsOf(copy,'id roomId size kind sha256 mime extractionStatus'),name:this.#redactPartner(meta.name)});
+            continue;
+          }
+        } catch { /* A legacy file may be absent. Keep the public message and its label. */ }
+      }
+      if (this.#mirrorAttachment) {
+        attachments.push({id:randomUUID(),name:this.#redactPartner(meta.name),size:meta.size,kind:'file',
+          transferStatus:room.joinedLinkId && (!grant.allowExternalDownload || grant.fileGrant === 'chat_only') ? 'restricted' : 'unavailable'});
+      } else lines.push('附件 · ' + meta.name);
+    }
+    return this.appendMessage({ roomId:room.id, messageId, role:m.role, systemEvent:m.systemEvent, attachments,
+      ...(attachments.some(a=>a.transferStatus==='restricted') && {localMirrorSource:m.messageId}),
+      text:this.#redactPartner(lines.filter(Boolean).join('\n')), authorPrincipalId, authorLabel:this.#redactPartner(publicText(m.authorLabel)),
+      audience:room.members.map(row => row.principalId), visibilityScope:'room_public', linkMirror:Boolean(room.joinedLinkId) },actor);
   }
+  // A local preview can outlive a download ban. Bind the same message to
+  // fresh room references only after rechecking its original host audience.
+  #restoreLocalFiles(host,joined,peer) {
+    if (!this.#mirrorAttachment || joined.connectionStatus !== 'local_preview') return;
+    const rows = this.#db.prepare(`SELECT message_id,data FROM messages WHERE room_id=?
+      AND json_extract(data,'$.localMirrorSource') IS NOT NULL`).all(joined.roomId);
+    for (const row of rows) {
+      const message = JSON.parse(row.data);
+      const source = this.getMessage(message.localMirrorSource);
+      if (message.localMirror !== joined.id || source?.roomId !== host.id || source.seq <= joined.joinedSeq ||
+          !source.audience.includes(peer.principalId) || !publicMessage(source) ||
+          source.attachments.length !== message.attachments.length ||
+          !host.members.some(m=>m.principalId===source.authorPrincipalId)) continue;
+      const files = message.attachments.map((file,index) => {
+        if (file.transferStatus !== 'restricted') return file;
+        try {
+          const copy = this.#mirrorAttachment(host.id,joined.roomId,source.attachments[index].id);
+          return {...fieldsOf(copy,'id roomId size kind sha256 mime extractionStatus'),name:file.name};
+        } catch { return {...file,transferStatus:'unavailable'}; }
+      });
+      const json = JSON.stringify(files);
+      this.#db.prepare(`UPDATE messages SET data=json_remove(json_set(data,'$.attachments',json(?)),'$.localMirrorSource'),
+        attachments_json=?,attachment_text=? WHERE message_id=? AND room_id=?`)
+        .run(json,json,attachmentText(files),row.message_id,joined.roomId);
+    }
+  }
+  #mirrorAttachment;
+  setPartnerAttachmentMirror(copy, actor) { requireOwner(actor); this.#mirrorAttachment = copy; }
   #redactPartner = text => text;
   setPartnerRedactor(redact, actor) { requireOwner(actor); this.#redactPartner = redact; }
   #mirrorLocal(project, m) {
@@ -974,7 +1030,8 @@ export class WorkspaceStore {
     for (const link of this.listOutgoingLinks(actor)) {
       if (link.projectId !== project.id || link.status !== 'active') continue;
       for (const peer of link.joinedPeersJson) {
-        if (!peer.joinedLinkId || !m.audience.includes(peer.principalId) || !project.grants[peer.principalId]) continue;
+        if (!peer.joinedLinkId || !m.audience.includes(peer.principalId) || !project.grants[peer.principalId] ||
+            peer.principalId === m.authorPrincipalId || peer.employees.some(e => e.principalId === m.authorPrincipalId)) continue;
         const joined = this.#getLink('joined_links',peer.joinedLinkId);
         if (joined?.outgoingLinkId !== link.id || joined.connectionStatus !== 'local_preview') continue;
         this.#copyFromHost(m,joined,actor);
@@ -985,7 +1042,8 @@ export class WorkspaceStore {
     const room = this.getProject(joined.roomId);
     if (room?.status !== 'active') return;
     const principal = m.systemEvent ? 'system' : m.authorPrincipalId.startsWith('local:') ?
-      'peer:' + joined.hostNodeId + ':' + m.authorPrincipalId.slice(6) : 'human:' + joined.hostNodeId;
+      'peer:' + joined.hostNodeId + ':' + m.authorPrincipalId.slice(6) :
+      /^(peer|human):/.test(m.authorPrincipalId) ? m.authorPrincipalId : 'human:' + joined.hostNodeId;
     this.#copyPublic(m,room,principal,joined,actor,messageId);
   }
   clearRemoteHistory(linkId,actor,projectId) {
@@ -998,7 +1056,7 @@ export class WorkspaceStore {
     if (!isPublicHistory(message, project)) return false;
     const author = message.authorPrincipalId;
     return author === project.ownerPrincipalId || (project.members.some(m => m.principalId === author) &&
-      this.getEmployee(author.slice(6))?.status === 'active');
+      (author.startsWith('local:') ? this.getEmployee(author.slice(6))?.status === 'active' : Boolean(project.grants[author])));
   }
   // Use the room + sequence index in reverse. Count only deliverable messages,
   // then use the same exclusive cursor for local copies and transport pages.
@@ -1104,6 +1162,13 @@ export class WorkspaceStore {
       this.#validateBrought(ids);
       Object.assign(next, normalizeExternalGrant(patch), historyFields(patch), {broughtEmployeeIdsJson:ids});
       this.#replaceRoster(room,ids,this.#safeRoster(patch.members,link.hostNodeId,next));
+      const seen = new Set(room.members.map(m=>m.principalId));
+      for (const peer of patch.peers ?? []) {
+        const key = id(peer.principalId);
+        if (seen.has(key) || !/^(human|peer):[a-f0-9]{64}$/.test(key)) throw new CrewLinkError('link/invalid-roster');
+        seen.add(key);
+        room.members.push({principalId:key,...publicMember(peer,'member',false)});
+      }
     }
     this.#put('projects',room,actor);
     return this.#putLink('joined_links',next,actor);
@@ -1287,7 +1352,17 @@ export class WorkspaceStore {
     return this.#db.prepare('SELECT answers FROM choice_receipts WHERE message_id=? ORDER BY rowid')
       .all(messageId).flatMap(row => JSON.parse(row.answers));
   }
-  #message(row) { return { attachments: [], replyTo: null, process: [], runId: null, ...JSON.parse(row.data), seq: row.seq }; }
+  #message(row) {
+    const message = { attachments: [], replyTo: null, process: [], runId: null, ...JSON.parse(row.data), seq: row.seq };
+    if (message.localMirror && message.attachments.length) {
+      const link = this.#getLink('joined_links',message.localMirror);
+      if (!link?.allowExternalDownload || link.fileGrant === 'chat_only' || link.connectionStatus !== 'local_preview')
+        message.attachments = message.attachments.map(({id,name,size}) => ({id,name,size,kind:'file',transferStatus:'restricted'}));
+      delete message.localMirror;
+      delete message.localMirrorSource;
+    }
+    return message;
+  }
   getMessage(messageId) { const row = this.#db.prepare('SELECT seq,data FROM messages WHERE message_id=?').get(id(messageId)); return row ? this.#message(row) : null; }
   replyForRun(roomId,runId) {
     const row=this.#db.prepare(`SELECT seq,data FROM messages WHERE room_id=? AND json_extract(data,'$.runId')=?
@@ -1426,19 +1501,29 @@ export class WorkspaceStore {
     const project = !row.roomId.startsWith('private:') && this.getProject(row.roomId);
     if (input.external || input.joinedLinkId || input.kind === 'peer_dm' || project?.external ||
         project?.joinedLinkId || project?.members?.some(m => /^(?:peer|human):/.test(m.principalId))) row.external = true;
+    if (input.linkMirror && project?.joinedLinkId && row.attachments?.length && /^(peer|human):/.test(row.authorPrincipalId))
+      row.localMirror = project.joinedLinkId;
+    if (row.localMirror && input.localMirrorSource) row.localMirrorSource = input.localMirrorSource;
     if (project && !project.joinedLinkId && visibilityScope === 'room_public') {
       row.roomBroadcast = project.members.every(m => row.audience.includes(m.principalId));
     }
     if (input.meetingSource) row.meetingSource = input.meetingSource;
     if (input.forwarded === true) row.forwarded = true;
-    if (input.groupUpload && row.role === 'user' && row.attachments?.length && visibilityScope === 'file_read_required' &&
+    if (input.groupUpload && row.role === 'user' && row.attachments?.length && visibilityScope !== 'owner_only' &&
         !row.forwarded && !row.replyTo && row.authorPrincipalId === this.getProject(row.roomId)?.ownerPrincipalId)
       row.groupUpload = true;
     if (!Array.isArray(row.attachments) || row.attachments.length > CHAT_LIMITS.attachments || row.attachments.some(a => !a || typeof a.id !== 'string' || typeof a.name !== 'string')) throw new TypeError('Invalid attachments');
     if (row.replyTo) {
       const source = this.getMessage(row.replyTo.messageId);
-      if (!source || source.roomId !== row.roomId || row.audience.some(principal => !source.audience.includes(principal)) || (source.visibilityScope !== 'room_public' && row.visibilityScope !== source.visibilityScope)) throw new CrewLinkError('message/invalid-reply');
-      row.replyTo = { messageId: source.messageId, senderName: source.authorLabel, excerpt: source.text.slice(0, 4000) };
+      // New partners get the current post only. The old quoted excerpt is
+      // never part of the public projection or the partner wire message.
+      const publicQuote = source?.roomBroadcast && source.visibilityScope === 'room_public' && !source.fileIds?.length;
+      if (!source || source.roomId !== row.roomId || row.audience.some(principal => !source.audience.includes(principal) &&
+          !(publicQuote && /^(peer|human):/.test(principal))) ||
+          (source.visibilityScope !== 'room_public' && row.visibilityScope !== source.visibilityScope))
+        throw new CrewLinkError('message/invalid-reply');
+      row.replyTo = { messageId: source.messageId, senderName: source.authorLabel,
+        excerpt: (source.text.trim() ? source.text : source.attachments.map(file => file.name).join('、')).slice(0,4000) };
       if (source.external || source.forwarded || source.partnerAssignment || /^(peer|human):/.test(source.authorPrincipalId))
         row.external = true;
     }
@@ -1448,6 +1533,23 @@ export class WorkspaceStore {
     if (project && !input.linkMirror && visibilityScope === 'room_public' && project.status === 'active')
       this.#mirrorLocal(project, message);
     return message;
+  }
+  // The transport publishes metadata first, then installs verified local
+  // references. Never recreate a removed history row or edit a local upload.
+  replacePartnerAttachments(roomId, messageId, attachments, actor) {
+    requireOwner(actor);
+    const project = this.getProject(roomId), message = this.getMessage(messageId);
+    const restricted = Array.isArray(attachments) && attachments.every(a => a?.transferStatus === 'restricted');
+    if (!messageId.startsWith('partner:') || message?.roomId !== roomId || message.visibilityScope !== 'room_public' ||
+        project?.status !== 'active' || project.ownerPrincipalId !== principalOf(actor) ||
+        (!restricted && project.joinedLinkId && !this.capabilities(roomId,actor).allowExternalDownload) ||
+        !Array.isArray(attachments) || !attachments.length || attachments.length !== message.attachments.length ||
+        attachments.some(a => !a || typeof a.id !== 'string' || typeof a.name !== 'string' || (a.roomId && a.roomId !== roomId)))
+      throw new CrewLinkError('auth/file-access-denied');
+    const json = JSON.stringify(attachments);
+    this.#db.prepare(`UPDATE messages SET data=json_set(data,'$.attachments',json(?)),attachments_json=?,attachment_text=?
+      WHERE message_id=? AND room_id=?`).run(json,json,attachmentText(attachments),messageId,roomId);
+    return this.getMessage(messageId);
   }
   updateMessageOcr(roomId, messageId, attachments, actor) {
     requireOwner(actor);
@@ -1471,6 +1573,15 @@ export class WorkspaceStore {
   visibleMessages(roomId, actor, messageId) {
     assertExplicitCaller(actor); const cap = this.capabilities(roomId, actor), principal = principalOf(actor);
     const messages = filterVisibleItems(this.listMessages(roomId, messageId).filter(x => x.audience.includes(principal)).map(x => ({ ...x, visibility: x.visibilityScope })), cap);
+    if (actor.kind === 'peer-human' || actor.kind === 'peer-employee') return messages.flatMap(message => {
+      const body = message.systemEvent === 'member_joined' ? {text:publicText(message.text),attachments:[]} : publicMessage(message);
+      if (!body) return [];
+      return [this.#redactPartner({
+        ...fieldsOf(message,'messageId roomId seq role systemEvent authorPrincipalId createdAt visibilityScope'),
+        authorLabel:publicText(message.authorLabel), text:body.text,
+        attachments:body.attachments.map(({name,size}) => ({name,size})),
+      })];
+    });
     if (actor.kind !== 'local-owner') for (const message of messages) {
       delete message.contextTrace;
       delete message.projectReferences;

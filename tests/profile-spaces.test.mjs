@@ -180,7 +180,7 @@ test('the WAL snapshot retains portable history while restored copies have new f
   const current = saved.getProject(project.id);
   assert.equal(dirname(current.localDir), join(restored.dataDir, 'projects'));
   assert.deepEqual(readdirSync(current.localDir), []);
-  assert.equal(current.allowExternalDownload, false);
+  assert.equal(current.allowExternalDownload, true);
   assert.deepEqual(current.grants, {});
   assert.equal(current.members.find(m => m.principalId === 'local:e1').role, 'coordinator');
   assert.deepEqual(saved.listOutgoingLinks(actor), []);
@@ -347,7 +347,7 @@ test('saved internal topics and in-progress or completed meetings reopen, exclud
 
 test('U-169 · 旧库和旧备份中的接力轮数忽略，成员、权限和长记忆不变',async t=>{
   const f=fixture(t);
-  const project=f.store.createProject({name:'旧项目',includeSteward:true,sandboxLimit:'read_only'},actor);
+  const project=f.store.createProject({name:'旧项目',includeSteward:true,sandboxLimit:'read_only',allowExternalDownload:false},actor);
   const db=new DatabaseSync(join(f.dataDir,'workspace.sqlite'));
   try {
     db.prepare("UPDATE projects SET data=json_set(data,'$.maxHops',1,'$.maxConsecutiveTurns',1) WHERE id=?").run(project.id);
@@ -366,6 +366,7 @@ test('U-169 · 旧库和旧备份中的接力轮数忽略，成员、权限和�
   const actual=restored.store.getProject(project.id);
   assert.deepEqual(actual.members,project.members);
   assert.equal(actual.sandboxLimit,'read_only');
+  assert.equal(actual.allowExternalDownload,false);
   assert.ok(!('maxHops' in actual) && !('maxConsecutiveTurns' in actual));
   assert.equal(restored.runtime.knowledge.list(scope,actor)[0].text,text);
 });

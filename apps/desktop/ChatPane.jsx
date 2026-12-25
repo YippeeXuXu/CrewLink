@@ -2,13 +2,13 @@ import { hostMentionMembers, projectMentions } from '../../packages/shared/proje
 import { joinedMembers } from './joined-members.js';
 import { canPost } from '../../packages/shared/external-grants.js';
 import { CHAT_LIMITS } from '../../packages/shared/collaboration-limits.js';
-import StewardSetup from './StewardSetup.jsx';
+import StewardSetup, { WelcomeSteps } from './StewardSetup.jsx';
 import { DictationBar, VoiceButton, appendSpeech, useDictation } from './Dictation.jsx';
 import { messageReferences } from './message-references.js';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { invoke, subscribe, isDesktop } from './api.js';
 import { Avatar, Icon, Toast, errorText } from './ui.jsx';
-import { CustomSelect, MentionMenu } from './components/Select.jsx';
+import { ActionMenu, CustomSelect, MentionMenu } from './components/Select.jsx';
 import GroupAvatar from './components/GroupAvatar.jsx';
 import { AttachmentCard, Message, LiveActivity, InteractionDock } from './ChatParts.jsx';
 import MessageSelection from './MessageSelection.jsx';
@@ -20,9 +20,9 @@ import { deliveredPaths } from '../../packages/shared/delivery-reference.js';
 import { CommandsMenu, ManageCommands, PinnedMessages } from './ChatPreferences.jsx';
 import { composerCommands, editCommand, isLongText, skillMarkers } from './composer-tools.js';
 import { usePromptOptimization } from './use-prompt-optimization.js';
-import { connectionLabel, grantLabel, defaultProjectRecipient, shouldSendOnEnter, employeeRole, templateDescriptions, employeeModelConfig } from './presentation.js';
+import { defaultProjectRecipient, shouldSendOnEnter, employeeRole, starterPrompts, popularColleagues, ownsProject, templateDescriptions, employeeModelConfig } from './presentation.js';
 import { messageRhythm, roomOf, reduceRunEvent, terminalStatuses, authorOf, quoteOf, quoteExcerpt, appendAttachments, canConfirmInRoom, confirmationsByRoom, emptyConfirmations, nextConfirmationDeadline, reduceConfirmations } from './chat-state.js';
-import { ALL_MENTION_ID, findActiveMention, extractMentionedEmployeeIds } from '../../packages/shared/mentions.js';
+import { ALL_MENTION_ID, findActiveMention, extractMentionedEmployeeIds, mentionsAll } from '../../packages/shared/mentions.js';
 import { mergePage, historyRefresh } from './chat-history.js';
 import { useChatReading } from './use-chat-reading.js';
 import { draftRecord, restoreDraft, chatSubmission, outboxDestination, submitChatMessage, useChatOutbox } from './use-chat-outbox.js';
@@ -41,20 +41,6 @@ const emptyCards = [];
 const emptyPins = [];
 const emptyHistory = { roomId: null, messages: [] };
 const handled = status => ['allowed','denied','answered'].includes(status);
-
-function starterPrompts(person) {
-  const role = employeeRole(person);
-  const suggestions = [
-    [/设计|产品/, ['梳理目标用户和核心需求','画出首次使用的操作流程','列出页面需要覆盖的异常状态']],
-    [/开发|工程|编程/, ['拆解实现步骤和依赖','帮我定位这段代码的问题','整理上线前的检查清单']],
-    [/测试|审查|审核/, ['列出关键验收场景','检查方案里的遗漏和风险','整理复现步骤和预期结果']],
-    [/数据|财务|分析/, ['核对表格中的异常值','比较本月和上月的关键指标','帮我整理一份数据分析提纲']],
-    [/资料|研究|调研/, ['整理这个主题的可靠来源','对比不同观点和依据','列出还需要核实的问题']],
-    [/写作|文案|编辑/, ['拟三个文章标题','把这段文字改得更简洁','帮我列一份内容提纲']],
-    [/管家|总管|项目|统筹/, ['整理会议纪要并列出待办','汇总本周可能延期的工作','按优先级安排今天的工作']],
-  ].find(([pattern]) => pattern.test(role))?.[1] ?? [`从${role}的角度帮我拆解需求`,`整理一份${role}工作清单`,'列出开始前需要补充的资料'];
-  return suggestions;
-}
 
 const feedbackLabels = {
   cancelled: '已停止本次回复', expired: '确认已超时', unavailable: '这项确认已结束',
@@ -144,7 +130,7 @@ export function usePendingConfirmations(data) {
   return { byRoom, submission, submitConfirmation, decide, revoke, activeGrant, feedback: state.feedback, currentRevision, load, finish, dismissFeedback, coversCancellation, isPending };
 }
 
-export default function ChatPane({ reportWork, detailEmployeeId, reportTools, files, openPerson, openSchedules, openKnowledge, openSettings, fileReference, setFileReference, openRoom, firstUnread, onRead, obscured, selection, data, project, employee, peer, refresh, openModels, configureEmployee, searchTarget, confirmations, confirmationTarget, preferences, savePreferences, onOpenDelivery, onMessageAction, deliveryBlocked = false, active = true }) {
+export default function ChatPane({ firstDraft, consumeDraft, editKey, reportWork, detailEmployeeId, reportTools, files, openPerson, openSchedules, openKnowledge, openSettings, fileReference, setFileReference, openRoom, firstUnread, onRead, obscured, selection, data, project, employee, peer, refresh, openModels, configureEmployee, searchTarget, confirmations, confirmationTarget, preferences, savePreferences, onOpenDelivery, onMessageAction, deliveryBlocked = false, active = true }) {
   const roomId = roomOf(selection), [drafts, setDrafts] = useState({});
   const joined = project?.joinedLinkId && data.joinedLinks?.find(link => link.id === project.joinedLinkId);
   const connected = joined?.connectionStatus === 'connected' || (joined?.connectionStatus === 'local_preview' && joined.outgoingLinkId);
@@ -221,6 +207,19 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     setSelectedCards(old => [...old.values()].every(key => keys.has(key)) ? old : new Map([...old].filter(([, key]) => keys.has(key))));
     setExpandedCard(old => keys.has(old) ? old : null);
   }, [confirmations.byRoom]);
+  const [repair, setRepair] = useState(null);
+  const showFailure = useCallback((error, employeeId, terminal = false) => {
+    const code = [error?.reason, error?.code, error?.message, error?.status, typeof error === 'string' ? error : ''].join(' ');
+    const key = /key-required|invalid[_-](api[_-])?key|unauthorized|\b401\b|密钥失效/i.test(code);
+    const balance = /insufficient[_-](balance|quota)|\b402\b|余额不足/i.test(code);
+    if (!terminal && !key && !balance && !/provider\/|model\/|模型请求失败/.test(code)) return false;
+    const text = key ? '密钥无效或已过期，请检查所用平台的密钥。'
+      : balance ? '平台余额不足，请充值或换用其他模型。'
+      : error?.reason === 'provider/retries-exhausted' ? `模型连接失败，已重试 ${error.retries} 次，本次回复未完成。`
+      : '模型未能完成回复，请检查平台密钥、余额或模型。';
+    setRepair({text, employeeId});
+    return true;
+  }, []);
   const [toast, setToast] = useState(''), toastSequence = useRef(0);
   const notify = useCallback(message => setToast(message ? { text: message, id: ++toastSequence.current } : null), []);
   useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), 2200); return () => clearTimeout(timer); }, [toast]);
@@ -234,10 +233,10 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   const available = useMemo(() => project?.joinedLinkId ? roster.filter(person => person.callable) : roster.filter(person => !person.remote), [project, roster]);
   const hostWithPartners = Boolean(project && !project.joinedLinkId && roster.length > available.length);
   const memberPicker = hostWithPartners || Boolean(joined);
-  const canMentionAll = !joined && roster.length > 1;
-  const recipient = project
-    ? (!joined && draft.target === ALL_MENTION_ID && available.length > 1 ? { id: ALL_MENTION_ID, name: '所有人', status: 'active' } : available.find(e => e.id === draft.target) ?? defaultProjectRecipient(project, data.employees))
-    : employee;
+  const canMentionAll = roster.length > 0;
+  // Scheduling and discussion can suggest a colleague. A chat message only
+  // dispatches to concrete names present in the current draft.
+  const recipient = project ? defaultProjectRecipient(project, data.employees) : employee;
   useEffect(() => {
     if (!reportWork) return;
     // Only publish activity metadata when a stage changes, never streamed text or reasoning.
@@ -253,7 +252,7 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   useEffect(()=>{
     if (detailEmployeeId) reportTools?.({roomId,employeeId:detailEmployeeId,trace:activeTrace ?? recentTrace,live:Boolean(activeTrace)});
   },[roomId,detailEmployeeId,activeTrace,recentTrace,reportTools]);
-  const model = recipient && recipient.id !== ALL_MENTION_ID ? employeeModelConfig(recipient, data) : (available[0] ? employeeModelConfig(available[0], data) : {});
+  const model = !project && employee ? employeeModelConfig(employee, data) : {};
 
   const emptyGroup = project?.status === 'active' && !project.joinedLinkId && !roster.length;
   const steward = employee?.id === 'steward' && !project && !peer;
@@ -262,7 +261,7 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     for (const message of messages) for (const path of deliveredPaths(message)) known.add(path);
     return messageReferences([...known].map(path=>({path})),data.employees,data.projects);
   },[files,messages,data.employees,data.projects]);
-  const closed = viewOnly || project?.status === 'archived' || peer?.status === 'closed' || (!peer && !joined && !hostWithPartners && (!recipient || recipient.status === 'disabled'));
+  const closed = viewOnly || project?.status === 'archived' || peer?.status === 'closed' || (!peer && !project && (!employee || employee.status === 'disabled'));
   const [dismissedMention, setDismissedMention] = useState(false), [caret, setCaret] = useState(null);
   useEffect(() => { setDismissedMention(false); }, [draft.text, roomId]);
   useEffect(() => setCaret(null), [roomId]);
@@ -270,17 +269,15 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   const mention = activeMention?.query;
   const mentionOpen = Boolean(project && mention !== undefined && !dismissedMention && !closed && !sending);
   const mentionItems = mentionOpen ? [
-    ...(canMentionAll ? [{ id: ALL_MENTION_ID, label: '所有人', description: hostWithPartners ? `提及 ${roster.length} 位成员 · 安排 ${available.length} 位本方员工` : `同时通知全部 ${available.length} 位成员` }] : []),
+    ...(canMentionAll ? [{ id: ALL_MENTION_ID, label: '所有人', description: '通知全群，不安排员工' }] : []),
     ...roster.map(e => ({ id: e.id, label: e.name, description: e.badge === '外部员工' && e.partnerName ? e.badge + ' · ' + e.partnerName : e.badge ?? e.role })),
   ].filter(item => item.label.toLocaleLowerCase().includes(mention.toLocaleLowerCase()) ||
     (item.id === ALL_MENTION_ID && mention.toLowerCase() === 'all')) : [];
   const {ids:mentions, targets:textMentions, externalIds, ambiguous} = useMemo(() =>
     projectMentions(project ? draft.text : '', roster, Boolean(joined)), [project,roster,draft.text,joined]);
   const namedRecipients = mentions.map(id=>roster.find(person=>person.id===id)?.name).filter(Boolean);
-  const resolvedTargets = project
-    ? (mentions.length || ambiguous ? textMentions : recipient?.id === ALL_MENTION_ID ? available.map(e => e.id) : recipient ? [recipient.id] : [])
-    : (recipient ? [recipient.id] : []);
-  const humanPost = (joined || hostWithPartners) && !resolvedTargets.length;
+  const resolvedTargets = project ? textMentions : employee ? [employee.id] : [];
+  const humanPost = Boolean(project && !resolvedTargets.length);
   const remoteTargets = joined ? resolvedTargets.filter(id => available.some(e => e.remote && e.id === id)) : [];
   const missingModels = resolvedTargets.map(id=>available.find(person=>person.id===id)).filter(person=>person && !person.remote && !employeeModelConfig(person,data).ready);
   const missingModel = missingModels[0];
@@ -300,7 +297,7 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   const draftRecipients = humanPost && externalIds.length ? externalIds : resolvedTargets;
   const targetChanged = draft.recipients?.length && (draft.recipients.length!==draftRecipients.length ||
     draft.recipients.some(id=>!draftRecipients.includes(id)));
-  const chosenRecipient = vision && (textMentions.includes(vision.employeeId) || draft.target===vision.employeeId);
+  const chosenRecipient = vision && textMentions.includes(vision.employeeId);
   const serviceChanged = draft.originalBinding && Object.keys(draft.originalBinding)
     .some(key=>!(key==='employeeId' && chosenRecipient) && vision?.[key]!==draft.originalBinding[key]);
   const includeImages = Boolean(hasImages && vision && !serviceChanged);
@@ -310,7 +307,7 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     roomId, enabled:canOptimize && active && !selecting,
     failed:error => notify(error ? errorText(error) : '未生成改写内容，已保留原文。'),
     complete(text, original) {
-      const mentions = value => project ? extractMentionedEmployeeIds(value, available, {includeAll:true}).sort().join(',') : '';
+      const mentions = value => project ? JSON.stringify([mentionsAll(value), extractMentionedEmployeeIds(value, available).sort()]) : '';
       if (mentions(text) !== mentions(original) || skillMarkers(text) !== skillMarkers(original)) {
         notify('改写改变了收件人或技能，已保留原文。');
         return;
@@ -343,6 +340,20 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   }
   const updateDraft = patch => setDrafts(old => ({ ...old, [roomId]:patchDraft(old[roomId] ?? emptyDraft,patch) }));
 
+  useEffect(() => {
+    if (!firstDraft || firstDraft.roomId !== roomId || !employee || closed) return;
+    setDrafts(old => old[roomId] ? old : {...old, [roomId]:{...emptyDraft,text:firstDraft.text}});
+    consumeDraft(null);
+    textarea.current?.focus();
+  }, [firstDraft, roomId, employee, closed, consumeDraft]);
+
+  function prefill(text) {
+    const value = [draft.text, text].filter(Boolean).join('\n');
+    updateDraft({text:value});
+    setCaret(value.length);
+    textarea.current?.focus();
+  }
+
   const voice = useDictation(roomId, active && !closed && !selecting, (targetRoom, text, visible) => {
     setDrafts(old => {
       const current = old[targetRoom] ?? emptyDraft;
@@ -367,7 +378,7 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     return result;
   }, []);
   useEffect(() => {
-    setHistory(emptyHistory); setHighlight(''); setToast(null); dragDepth.current = 0; setDragging(false);
+    setHistory(emptyHistory); setHighlight(''); setToast(null); setRepair(null); dragDepth.current = 0; setDragging(false);
     const target = (!searchTarget?.roomId || searchTarget.roomId===roomId) && searchTarget?.messageId;
     const around = target || firstUnread || positions.current.get(roomId)?.saved?.id;
     void loadMessages(around ? {around} : {}).catch(error=>{
@@ -403,13 +414,15 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
       setRuns(old => reduceRunEvent(old, event));
       if (event.type === 'run_status' && terminalStatuses.has(event.status)) {
         reload(event,true);
-        if (event.roomId === currentRoom.current && event.status === 'failed') notify(['attachment/vision-unsupported','knowledge/core-window'].includes(event.reason) ? errorText(event.reason) : event.reason === 'provider/retries-exhausted'
-          ? `模型连接失败，已重试 ${event.retries} 次，本次回复未完成。` : '回复未完成，请检查模型连接后重试。');
+        if (event.roomId === currentRoom.current && event.status === 'failed') {
+          if (['attachment/vision-unsupported','knowledge/core-window'].includes(event.reason)) notify(errorText(event.reason));
+          else showFailure(event, event.employeeId, true);
+        }
         if (event.roomId === currentRoom.current && event.status === 'cancelled' && !coversCancellation?.(event.runId)) notify('已停止本次回复。');
       }
     });
-  }, [refresh, loadMessages, notify, coversCancellation]);
-  const reading = useChatReading({ positions, newer:ready && history.newer, onRead:obscured || expanded ? null : onRead, panel: deliveryBlocked ? 'detail' : null, roomId, firstUnread, messages, ready, active,
+  }, [refresh, loadMessages, notify, coversCancellation, showFailure]);
+  const reading = useChatReading({ positions, startAtTop:steward && !messages.length, newer:ready && history.newer, onRead:obscured || expanded ? null : onRead, panel: deliveryBlocked ? 'detail' : null, roomId, firstUnread, messages, ready, active,
     layoutVersion: [steward && !hasModel, ...cards.map(item => item.key), ...currentRuns.map(run => run.runId)].join('|') });
   const outbox = useChatOutbox({ runs, data, onResult: (item, outcome) => {
     if (outcome.status === 'load-failed') { if (window.crewlink) notify('未能读取待发消息。'); return; }
@@ -511,8 +524,8 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   }, [searchTarget, ready, active, roomId]);
   function quote(message,target) {
     const choices = [...deliveredPaths(message).map(relPath=>({kind:'project-file',relPath})),
-      ...(message.attachments ?? []).filter(a=>a.kind==='file').map(a=>({kind:'attachment',attachmentId:a.id}))];
-    const file = target ?? (choices.length === 1 ? choices[0] : null);
+      ...(message.attachments ?? []).filter(a=>a.kind==='file' && !a.transferStatus).map(a=>({kind:'attachment',attachmentId:a.id}))];
+    const file = target ?? (!project && choices.length === 1 ? choices[0] : null);
     if (file && !peer) return referenceDelivery({...file,roomId,messageId:message.messageId},message);
     updateDraft(quoteOf(message, data, project)); textarea.current?.focus();
   }
@@ -544,7 +557,13 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   useEffect(() => {
     if (!fileReference || fileReference.roomId !== roomId) return;
     setFileReference(null);
-    void referenceDelivery(fileReference);
+    if (fileReference.messageId) {
+      void sourceMessage(fileReference.messageId).then(source => {
+        if (currentRoom.current !== fileReference.roomId) return;
+        if (!source) return notify('原消息已不可用');
+        return referenceDelivery(fileReference, source);
+      }).catch(error => notify(errorText(error)));
+    } else void referenceDelivery(fileReference);
   },[fileReference,roomId]);
   function applyReference({kind,relPath,attachmentId},message,versionId,versionNumber,name) {
     if (closed || sendLock.current || stageLock.current) return;
@@ -563,7 +582,6 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   }
   async function stage(files, paste = false, markdown) {
     if (stageLock.current || sendLock.current || closed) return;
-    if (project?.joinedLinkId) { notify('外部项目暂不支持发送附件。'); return; }
     const location = { ...selection }, targetRoom = roomId, slots = CHAT_LIMITS.attachments - draft.attachments.length;
     stageLock.current = true; setStaging(true);
     const added = [], failures = [];
@@ -639,8 +657,9 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
         const attachments = appendAttachments(before.attachments,added.slice(0,CHAT_LIMITS.attachments-before.attachments.length));
         // Keep pasted mentions visible and editable before sending to a group.
         const mentions = markdown && project && privateRoom && !before.text.trim()
-          ? extractMentionedEmployeeIds(markdown,available,{includeAll:true}) : [];
-        const text = mentions.map(id=>'@'+available.find(person=>person.id===id).name).join(' ');
+          ? extractMentionedEmployeeIds(markdown,available) : [];
+        const text = [...(markdown && project && !before.text.trim() && mentionsAll(markdown) ? ['@所有人'] : []),
+          ...mentions.map(id=>'@'+available.find(person=>person.id===id).name)].join(' ');
         return {...old,[targetRoom]:patchDraft(before,{attachments,...(text && {text:text+' '})})};
       });
       stageLock.current = false; setStaging(false);
@@ -747,16 +766,14 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     if (sendLock.current || stageLock.current || (!text.trim() && !draft.attachments.length) || closed || queuedDrafts.current.get(draft)?.has(roomId)) return;
     if (ambiguous) { notify('有同名成员，请从 @ 列表中选择。'); return; }
     if (remoteTargets.length && remoteTargets.length !== targets.length) { notify('请分开发送给本方员工和对方员工。'); return; }
-    if (remoteTargets.length && draft.replyTo) { notify('请先取消引用，再安排对方员工。'); return; }
-    if ((joined || humanPost) && draft.attachments.length) { notify('外部群聊暂不支持发送附件。'); return; }
     if (targetChanged) { notify('收件人已变化，请先核对当前收件人。'); return; }
     if (!peer && !hasModel) {
       if (missingModel) notify(`${missingModel.name} 尚未配置可用模型，消息已保留。`);
       updateDraft({ text }); configureModel(); return;
     }
-    if (hasImages && !humanPost && !includeImages) {
+    if (hasImages && !humanPost && !includeImages && (!project || serviceChanged)) {
       notify(serviceChanged ? '看图服务或收件人已变化，请核对后重新添加图片。'
-        : !withinLimits ? '请使用 PNG、JPEG 或 WebP 图片，单次合计不超过 50 MiB。'
+        : !withinLimits ? '请使用 PNG、JPEG 或 WebP 图片，单次合计不超过 50 MB。'
         : '图片需要发给不含外部成员的会话中的一位本方员工。');
       return;
     }
@@ -781,7 +798,7 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
         if (currentRoom.current === targetRoom) notify('待发消息保存失败，草稿已保留。');
       }
     }
-    sendLock.current = true; setSending(true); notify('');
+    sendLock.current = true; setSending(true); notify(''); setRepair(null);
     try {
       if (!peer && !joined && !hostWithPartners && isDesktop && isLongText(text)) {
         // Retain the attachment identity on uncertain sends, just like a file picked by hand.
@@ -791,7 +808,8 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
           converted.current.set(draft, attachment);
         }
         snapshot.attachments = appendAttachments(draft.attachments,[attachment]);
-        snapshot.text = privateRoom ? skillMarkers(text) : '';
+        const broadcast = project && mentionsAll(text) ? ['@所有人', ...namedRecipients.map(name=>'@'+name)] : [];
+        snapshot.text = [...broadcast, privateRoom ? skillMarkers(text) : ''].filter(Boolean).join(' ');
       }
       item = prepareSubmission(targets,snapshot);
       await recordSubmission(snapshot.text === text ? item : {...item, draft});
@@ -799,7 +817,11 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
       const outcome = await submitChatMessage(item);
       if (outcome.status === 'busy' && remoteTargets.length) { notify('对方员工正忙，请稍后重试。'); return; }
       if (outcome.status === 'busy' && !peer) { await queueItem(Date.now() + 1400); return; }
-      if (outcome.status === 'failed') { if (currentRoom.current === targetRoom) notify(errorText(outcome.error)); return; }
+      if (outcome.status === 'failed') {
+        if (currentRoom.current === targetRoom && (peer || remoteTargets.length ||
+          !showFailure(outcome.error, targets.length === 1 ? targets[0] : undefined))) notify(errorText(outcome.error));
+        return;
+      }
       clearDraft();
       if (currentRoom.current === targetRoom) {
         if (outcome.response?.pending) notify('等待对方确认安排。');
@@ -851,7 +873,10 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     const selection = employee ? { employeeId: employee.id } : { projectId: id };
     setMeetingSession(current => current ?? { roomId: id, selection });
   }, [data.recordingRoomId]);
-  const drawerTrigger = useRef(), microphone = useRef();
+  const drawerTrigger = useRef(), toolTrigger = useRef(), imagePicker = useRef();
+  const [toolRoom, setToolRoom] = useState(null);
+  const toolsOpen = active && !obscured && toolRoom === roomId;
+  useEffect(()=>{setToolRoom(null);}, [roomId, active, obscured]);
   function dismissDrawer() {
     const trigger = drawerTrigger.current;
     const source = sidePanel?.sources?.[0]?.messageId;
@@ -860,7 +885,7 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
       if (document.querySelector('.chat-drawer:not(.drawer-exit), dialog[open]')) return;
       const article = [...(reading.scroll.current?.querySelectorAll('[data-message-id]') ?? [])]
         .find(node=>node.dataset.messageId===source);
-      const fallback = source ? article?.querySelector('.message-actions button') ?? article : microphone.current;
+      const fallback = source ? article?.querySelector('.message-actions button') ?? article : toolTrigger.current;
       (trigger?.isConnected && trigger.getClientRects().length ? trigger : fallback)?.focus({preventScroll:true});
     });
   }
@@ -897,30 +922,10 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
   const commandsOpen = Boolean(savePreferences && active && !obscured && !closed && !sending && !optimization.running &&
     !voice.state && !manageCommands && !mentionOpen && (commandsExplicit || commandToken && !commandDismissed));
   const commandQuery = commandsExplicit ? search : commandToken?.slice(1) ?? '';
-  const commandTarget = resolvedTargets[0];
-  const [occupancy, setOccupancy] = useState('');
-  const showOccupancy = commandsOpen && privateRoom && isDesktop && Boolean(openKnowledge);
-  useEffect(() => {
-    setOccupancy('');
-    if (!showOccupancy) return;
-    let revision = 0;
-    function load() {
-      const request = ++revision;
-      void invoke('knowledge:status',{ roomId, employeeId:commandTarget }).then(status => {
-        if (revision !== request) return;
-        setOccupancy(status?.usable > 0 && Number.isFinite(status.estimatedTokens)
-          ? '已使用 ' + Math.round(status.estimatedTokens / status.usable * 100) + '%' : '');
-      }).catch(() => { if (revision === request) setOccupancy(''); });
-    }
-    load();
-    const detach = subscribe(event => {
-      if (event.roomId === roomId && event.employeeId === commandTarget &&
-        (event.contextTrace || (event.type === 'run_status' && terminalStatuses.has(event.status)))) load();
-    });
-    return () => { revision++; detach(); };
-  }, [showOccupancy,roomId,commandTarget]);
+  const commandTarget = resolvedTargets[0] ?? recipient?.id;
+  const canOrganize = commandsOpen && privateRoom && isDesktop && Boolean(openKnowledge);
   const schedule = () => openSchedules?.({roomId,targetType:project ? 'project' : 'dm',
-    employeeId:textMentions[0] ?? (recipient?.id === ALL_MENTION_ID ? defaultProjectRecipient(project, data.employees)?.id : recipient?.id)});
+    employeeId:textMentions[0] ?? recipient?.id});
   function closeCommands() {
     setCommandDismissed(true);
     setCommandsExplicit(false);
@@ -937,8 +942,8 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
     skills:data.skills, quickCommands:preferences?.quickCommands, internal:privateRoom,
     query:commandQuery, text:draft.text, manage:() => setManageCommands(true),
     actions:[
-      { name:'压缩', icon:'memory', description:occupancy, keywords:'上下文 记忆 compact', run:showOccupancy && (()=>openKnowledge(commandTarget)) },
-      { name:'优化提示词', icon:'optimize', keywords:'润色 改写 prompt', disabled:!commandDraft.trim() || staging, run:canOptimize && optimize },
+      { name:'压缩', icon:'memory', description:'整理前文，保留原消息', keywords:'上下文 记忆 compact', run:canOrganize && (()=>openKnowledge(commandTarget)) },
+      { name:'润色提问', icon:'optimize', keywords:'润色 改写 prompt', disabled:!commandDraft.trim() || staging, run:canOptimize && optimize },
       { name:'MCP', icon:'plug', keywords:'工具 服务', run:openSettings && (()=>openSettings('MCP 与工具权限')) },
       { name:'用量', icon:'chart', keywords:'统计 token usage', run:openSettings && (()=>openSettings('用量统计')) },
       { name:'讨论', icon:'message', keywords:'单独讨论', run:isDesktop && hasModel && (()=>openDiscussion([])) },
@@ -1053,38 +1058,68 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
         <Message initiallyExpanded={!history.newer && index===messages.length-1} onAuthor={members.has(message.authorPrincipalId) ? openAuthor : undefined} references={references} grouped={grouped} message={message} onAction={onMessageAction} data={data} external={external}
           onQuote={(...args)=>actions.current.quote(...args)} onJump={onJump} notify={notify} highlighted={highlight?.messageId === message.messageId ? highlight : null}
           onDeliveryOpen={onDeliveryOpen} selected={selecting ? selectionMode.ids.has(message.messageId) : undefined} onSelect={toggleMessage}
+          downloadBlocked={Boolean(project?.joinedLinkId && (joined?.allowExternalDownload === false || project.allowExternalDownload === false))}
+          onForward={id => setSelectionMode({roomId, ids:new Set([id]), forwarding:true})}
           onRetry={privateRoom && message.role === 'assistant' && message.runId && message.authorPrincipalId?.startsWith('local:') ? onRetry : undefined}
           onResume={privateRoom && message.failures?.length ? (...args)=>actions.current.resumeTask(...args) : undefined}
           onDiscuss={privateRoom ? onDiscuss : undefined} onPin={canPin ? onPin : undefined}
           pinned={pins.has(message.messageId)} onEdit={!closed && latestSent === message ? onEdit : undefined} />
       </Fragment>;
     });
-  }, [messages,history.newer,roomId,marker,day,pinIds,match,onMessageAction,data,external,project,notify,highlight,selecting,selectionMode,privateRoom,canPin,closed,latestSent]);
+  }, [messages,history.newer,roomId,marker,day,pinIds,match,onMessageAction,data,external,project,joined,notify,highlight,selecting,selectionMode,privateRoom,canPin,closed,latestSent]);
+  const failedPerson = repair && (data.employees.find(person => person.id === repair.employeeId) ?? employee);
+  const failedAccount = failedPerson && employeeModelConfig(failedPerson, data).account;
+  const [adding, setAdding] = useState(false);
+  async function addColleague(person) {
+    if (adding || !emptyGroup || !ownsProject(project)) return;
+    setAdding(true);
+    try {
+      const colleague = person.id ? person : await invoke('employee:applyTemplate', {templateKey:person.key});
+      await invoke('project:addMember', {projectId:project.id, employeeId:colleague.id, role:'executor'});
+    } catch (error) { notify(errorText(error)); }
+    finally {
+      try { await refresh(); } catch (error) { notify(errorText(error)); }
+      setAdding(false);
+    }
+  }
+  const vacant = ready && !currentRuns.length && !cards.length && !result &&
+    (!messages.length || (joined && messages.every(message => message.systemEvent === 'member_joined')));
+  const suggestions = !vacant ? [] : steward ? ['写一封周报催交通知', '帮我拉一个文案和数据分析群', '帮我核对表格里的重复项和合计数']
+    : project ? available.slice(0,3).map(person => `@${person.name} ${starterPrompts(person)[0]}`)
+    : employee ? starterPrompts(employee) : [];
   const name = project?.name ?? peer?.name ?? employee?.name;
   return <><section className="conversation" aria-label="沟通区"
-    onDragEnter={event => { if ([...event.dataTransfer.types].includes('Files')) { event.preventDefault(); dragDepth.current++; if (!project?.joinedLinkId && !closed && !selecting) setDragging(true); } }}
-    onDragOver={event => { if ([...event.dataTransfer.types].includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = project?.joinedLinkId || selecting || closed || staging || sending ? 'none' : 'copy'; } }}
+    onDragEnter={event => { if ([...event.dataTransfer.types].includes('Files')) { event.preventDefault(); dragDepth.current++; if (!closed && !selecting) setDragging(true); } }}
+    onDragOver={event => { if ([...event.dataTransfer.types].includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = selecting || closed || staging || sending ? 'none' : 'copy'; } }}
     onDragLeave={event => { event.preventDefault(); if (--dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false); } }}
     onDrop={event => { event.preventDefault(); dragDepth.current = 0; setDragging(false); if (!selecting && event.dataTransfer.files.length) void stage([...event.dataTransfer.files]); }}>
     {project?.status === 'active' && <div inert={expanded ? true : undefined}><PinnedMessages key={roomId} messages={pinnedMessages} onJump={jump} onToggle={togglePin} onMove={movePin} /></div>}
     <div key={roomId} className="messages" ref={reading.scroll} onScroll={reading.onScroll}>
-      {ready && (!steward || hasModel) && (!messages.length || (joined && messages.every(m => m.systemEvent === 'member_joined'))) && !currentRuns.length && !cards.length && !result && <div className={joined ? "chat-welcome joined-welcome" : "chat-welcome"}>
-        {project ? <GroupAvatar project={project} employees={data.employees} userProfile={data.userProfile} outgoingLinks={data.outgoingLinks} size={64} /> : <Avatar {...(employee ?? peer ?? {})} name={name} large />}
-        <h2>{project ? project.name : name}</h2>
-        {joined ? <><p>{connectionLabel(joined.connectionStatus)} · {grantLabel(joined)}</p>
-          {!joined.shareHistory && <p>已加入外部项目，仅同步加入后的新消息</p>}</> : !peer && <>{(!project || !roster.length) && <p>{project ? '群里还没有员工' : templateDescriptions[employee?.templateKey] || employeeRole(employee)}</p>}
-          <div className="quick-prompts">{(project ? available.slice(0,3).map(person => `@${person.name} ${starterPrompts(person)[0]}`) :
-            employee ? starterPrompts(employee) : []).map((text,index) =>
-            <button className="prompt-chip" key={index} disabled={closed || sending || staging || optimization.running} onClick={() => {
-              const value = [draft.text, text].filter(Boolean).join('\n');
-              updateDraft({ text:value }); setCaret(value.length); textarea.current?.focus();
-            }}>{text}<Icon name="chevron" size={12} /></button>)}</div></>}
-      </div>}
+      {vacant && steward && <WelcomeSteps/>}
+      {vacant && (!steward || hasModel) &&
+        <div className={joined ? 'chat-welcome joined-welcome' : steward ? 'chat-welcome steward-greeting' : 'chat-welcome'}>
+          {project ? <GroupAvatar project={project} employees={data.employees} userProfile={data.userProfile} outgoingLinks={data.outgoingLinks} size={64} /> : <Avatar {...(employee ?? peer ?? {})} name={name} large />}
+          <h2>{project ? project.name : name}</h2>
+          {joined ? !joined.shareHistory && <p>已加入外部项目，仅同步加入后的新消息</p>
+            : emptyGroup && ownsProject(project) ? <>
+              <p>选一位 AI 同事进群，马上开始分工</p>
+              <div className="quick-prompts popular-roles">{popularColleagues(data).slice(0,3).map(person =>
+                <button className="prompt-chip" key={person.id ?? person.key} disabled={adding} onClick={()=>addColleague(person)}>
+                  <Avatar name={person.name} avatarPreset={person.avatarPreset} avatarTone={person.avatarTone} avatarImage={person.avatarImage} size={28}/>{person.name}<span>{person.id ? '加入群聊' : '聘用并加入'}</span>
+                </button>)}</div>
+            </> : !peer && <>
+              {steward ? <p>你好，我是你的管家。选一句试试，或把文件拖进来，告诉我想要什么结果。</p>
+                : !project && <p>{templateDescriptions[employee?.templateKey] || employeeRole(employee)}</p>}
+              <div className="quick-prompts">{suggestions.map(text =>
+                <button className="prompt-chip" key={text} disabled={closed || sending || staging || optimization.running || !!voice.state}
+                  onClick={()=>prefill(text)}>{text}<Icon name="chevron" size={12}/></button>)}</div>
+            </>}
+        </div>}
       {ready && history.older && <button className="quiet-button history-page" onClick={()=>loadMessages({before:history.messages[0].seq}).catch(error=>notify(errorText(error)))}>加载更早消息</button>}
       <div ref={reading.content} className="message-history">{historyContent}</div>
       {ready && history.newer && <button className="quiet-button history-page" onClick={()=>loadMessages({after:history.messages.at(-1).seq}).catch(error=>notify(errorText(error)))}>加载后续消息</button>}
-      {ready && steward && <StewardSetup data={data} employee={employee} hasModel={hasModel} latest={messages.at(-1)?.messageId} refresh={refresh}
-        openModels={openModels} onReady={()=>textarea.current?.focus()}/>}
+      {ready && steward && !(hasModel && repair) && <StewardSetup data={data} employee={employee} hasModel={hasModel} latest={messages.at(-1)?.messageId} refresh={refresh}
+        onReady={()=>textarea.current?.focus()}/>}
     </div>
     <div className="composer-area">
       <InteractionDock cards={cards} card={card} expanded={expanded} active={active} focusRequest={confirmationTarget} returnFocus={composer}
@@ -1093,6 +1128,12 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
         decide={decision => decide(card, decision, refreshAfterDecision)}
         respond={answer => submitConfirmation(card, 'interaction:respond', { interactionId: card.id, ...answer }, 'answered')}
         cancel={() => controlChain(card.runId,'stop')} />
+      {repair && !expanded && <div className="model-repair" role="alert">
+        <span>{repair.text}</span>
+        <button type="button" className="secondary-button" onClick={()=>failedAccount && editKey ? editKey(failedAccount) : openModels()}>修改密钥</button>
+        <button type="button" className="secondary-button" onClick={()=>failedPerson && (failedPerson.providerAccountId || failedPerson.modelId) && configureEmployee ? configureEmployee(failedPerson) : openModels()}>换模型</button>
+        <button type="button" className="icon-button" aria-label="关闭模型提示" onClick={()=>setRepair(null)}><Icon name="close" size={14}/></button>
+      </div>}
       {result && !handled(result.status) ? <div className="composer-toast confirmation-feedback" role="status" key={`${result.key}:${result.time}`}>
         <strong>{feedbackLabels[result.status]}</strong><span title={result.label}>{result.label}</span>
       </div> : !expanded && toast && <Toast className="composer-toast" key={toast.id}>{toast.text}</Toast>}
@@ -1171,27 +1212,28 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
         runs={active && !expanded ? currentRuns.filter(run => run.phase !== 'awaiting_confirmation' || cards.some(item => item.runId === run.runId)) : []}
         onHandle={item => { selectCard(item); setExpandedCard(item.key); }}
         onStop={stopRuns} onChain={controlChain} />
-      {emptyGroup ? <div className="row"><CustomSelect label="添加员工" value="" placeholder="添加员工" options={data.employees.filter(e=>e.status!=='disabled').map(e=>({value:e.id,label:e.name}))}
-        onChange={async employeeId=>{try {await invoke('project:addMember',{projectId:project.id,employeeId,role:'executor'}); await refresh();} catch(error){notify(errorText(error));}}}/></div> :
-      selecting ? <MessageSelection key={roomId} messages={selectedMessages} data={data} roomId={roomId} notify={notify}
+      {emptyGroup && ownsProject(project) && <div className="row"><CustomSelect label="添加员工" value="" placeholder="添加员工" disabled={adding}
+        options={data.employees.filter(e=>e.status==='active').map(e=>({value:e.id,label:e.name}))}
+        onChange={employeeId=>addColleague({id:employeeId})}/></div>}
+      {selecting ? <MessageSelection key={roomId} direct={selectionMode.forwarding} messages={selectedMessages} data={data} roomId={roomId} notify={notify}
         onForward={(targetConversationId, note) => invoke('chat:forward', { sourceConversationId: roomId, ...(note && { note }),
           messageIds: selectedMessages.map(message => message.messageId), targetConversationId })}
         onDiscuss={privateRoom ? openDiscussion : undefined} onCancel={() => setSelectionMode(null)} /> :
       <div className={`composer ${!peer && !hasModel ? 'is-unconfigured' : ''}`} ref={composer} tabIndex={-1}>
         {project && missingModels.length>0 && <small>以下员工尚未配置可用模型，消息未发送：{missingModels.map(person=>person.name).join('、')}</small>}
-        {targetChanged && <div className="row wrap"><small>原收件人已变化</small><button className="text-button" onClick={()=>updateDraft({recipients:undefined,target:recipient?.id})}>改发给{namedRecipients.join('、') || recipient?.name || '当前会话'}</button></div>}
+        {targetChanged && <div className="row wrap"><small>原收件人已变化</small><button className="text-button" onClick={()=>updateDraft({recipients:undefined,target:''})}>改发给{namedRecipients.join('、') || '当前会话'}</button></div>}
         {draft.replyTo && <div className="composer-quote"><Icon name="quote" size={14} /><span title={quoteExcerpt(draft.replyTo.excerpt)}>引用 {draft.replyTo.senderName}：{quoteExcerpt(draft.replyTo.excerpt)}</span><button className="icon-button" aria-label="取消引用" disabled={sending} onClick={() => updateDraft({ replyTo: null })}><Icon name="close" size={14} /></button></div>}
         {!!draft.attachments.length && <div className="staged-attachments">{draft.attachments.map(attachment =>
           <AttachmentCard key={attachment.id} attachment={attachment} roomId={roomId} compact draftImage
             onOpen={attachment.mime === 'text/markdown' && (!joined || joined.allowExternalDownload)
               ? () => invoke('chat:openDraftMarkdown',{roomId,attachmentId:attachment.id}).catch(error=>notify(errorText(error))) : undefined}
             onRemove={sending || staging ? undefined : () => updateDraft({attachments:draft.attachments.filter(item=>item.id!==attachment.id)})}/>)}</div>}
-        {mentionOpen && !optimization.running && <MentionMenu anchor={textarea} items={mentionItems} selectedId={recipient?.id} onClose={() => setDismissedMention(true)} onChoose={item => {
+        {mentionOpen && !optimization.running && <MentionMenu anchor={textarea} items={mentionItems} selectedId={mentions[0]} onClose={() => setDismissedMention(true)} onChoose={item => {
           const start = activeMention?.start ?? draft.text.length, end = activeMention?.end ?? draft.text.length;
           const inserted = `@${item.label} `;
           const nextText = `${draft.text.slice(0, start)}${inserted}${draft.text.slice(end)}`;
           const nextCaret = start + inserted.length;
-          updateDraft({ target: joined || hostWithPartners ? '' : item.id, text: nextText,recipients:undefined });
+          updateDraft({ target: '', text: nextText,recipients:undefined });
           setCaret(nextCaret);
           if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => {
             const el = textarea.current;
@@ -1202,39 +1244,49 @@ export default function ChatPane({ reportWork, detailEmployeeId, reportTools, fi
         {commandsOpen && <CommandsMenu anchor={composer} commands={visibleCommands} highlighted={visibleCommands.length ? commandIndex % visibleCommands.length : -1}
           choose={chooseCommand} close={closeCommands} search={commandQuery} onSearch={commandsExplicit ? setSearch : undefined} onKeyDown={handleSendKeys}/>}
         {voice.state && <DictationBar {...voice}/>}
-        <textarea ref={textarea} readOnly={!!voice.state || optimization.running} aria-label="消息草稿" aria-busy={optimization.running} placeholder={project?.joinedLinkId && !connected ? '联结暂未连通' : viewOnly ? '当前群聊仅可查看，不能发送消息' : !peer && !hasModel ? '配置模型后即可开聊' : closed ? '当前对话不可发送消息' : joined || hostWithPartners ? '写下消息，用 @ 提及群成员…' : project ? '用 @ 选择一位或多位员工，用 / 查找技能和指令…' : privateRoom ? '说说想一起完成的事，用 / 查找技能和指令…' : '写下消息…'} disabled={closed || sending} value={viewOnly ? '' : draftText} onChange={event => { setCaret(typeof event.target.selectionStart === 'number' ? event.target.selectionStart : event.target.value.length); updateDraft({ text: event.target.value }); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onClick={event => setCaret(event.currentTarget.selectionStart)} onKeyUp={event => setCaret(event.currentTarget.selectionStart)} onPaste={handlePaste} onKeyDown={handleSendKeys} />
+        <textarea ref={textarea} readOnly={!!voice.state || optimization.running} aria-label="消息草稿" aria-busy={optimization.running} placeholder={project?.joinedLinkId && !connected ? '暂时无法连接' : viewOnly ? '当前群聊仅可查看，不能发送消息' : !peer && !hasModel ? '配置模型后即可开聊' : closed ? '当前对话不可发送消息' : joined || hostWithPartners ? '写下消息，用 @ 提及群成员…' : project ? '用 @ 选择一位或多位员工，用 / 查找技能和指令…' : privateRoom ? '说说想一起完成的事，用 / 查找技能和指令…' : '写下消息…'} disabled={closed || sending} value={viewOnly ? '' : draftText} onChange={event => { setCaret(typeof event.target.selectionStart === 'number' ? event.target.selectionStart : event.target.value.length); updateDraft({ text: event.target.value }); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onClick={event => setCaret(event.currentTarget.selectionStart)} onKeyUp={event => setCaret(event.currentTarget.selectionStart)} onPaste={handlePaste} onKeyDown={handleSendKeys} />
         <div className="composer-footer"><div className="composer-tools">
-          {!project?.joinedLinkId && <button type="button" className="icon-button" aria-label="添加附件" data-tooltip="添加附件" disabled={closed || staging || sending || draft.attachments.length >= CHAT_LIMITS.attachments} onClick={() => stage()}><Icon name="paperclip" size={18} /></button>}
-          {savePreferences && <button type="button" className="icon-button chat-command-trigger" aria-label="命令面板" aria-expanded={commandsOpen}
-            data-tooltip="命令面板" disabled={closed || sending || optimization.running || !!voice.state}
-            onClick={() => commandsOpen ? closeCommands() : setCommandsExplicit(true)}><Icon name="slash" size={16}/></button>}
-          {privateRoom && isDesktop && (optimization.running
-            ? <button type="button" className="icon-button" aria-label="停止优化" data-tooltip="停止优化" onClick={optimization.cancel}><Icon name="stop" size={16}/></button>
-            : <button type="button" className="icon-button" aria-label="优化提示词" data-tooltip="优化提示词" disabled={!canOptimize || !commandDraft.trim() || sending || staging || !!voice.state}
-              onClick={() => { if (activeToken) updateDraft({text:commandDraft}); optimize(commandDraft); }}><Icon name="optimize" size={18}/></button>)}
-          {draft.optimizedFrom && !optimization.running && <button type="button" className="text-button" disabled={sending || !!voice.state}
-            onClick={() => { updateDraft({text:draft.optimizedFrom}); setCaret(draft.optimizedFrom.length); textarea.current?.focus(); }}>还原原文</button>}
-          {privateRoom && isDesktop && <button type="button" className="icon-button" aria-label="图片创作" data-tooltip="图片创作" disabled={sending || staging} onClick={()=>setSidePanel({type:'image',roomId})}><Icon name="image" size={17}/></button>}
-          {!closed && !peer && <button type="button" className="icon-button" ref={microphone} aria-label="会议录音与纪要" data-tooltip="会议录音与纪要" onClick={openMeeting}><Icon name="mic" size={16} /></button>}
-          {!closed && !peer && !project?.joinedLinkId && <button type="button" className="icon-button" aria-label="定时任务" data-tooltip="定时任务"
-            onClick={schedule}><Icon name="clock" size={16}/></button>}
-          {namedRecipients.length>1 ? <small className="composer-recipients" title={'根据消息中的 @ 发送给 ' + namedRecipients.join('、')} role="status">
-            {namedRecipients.map(name=>'@'+name).join(' ')}
-          </small> : project && !viewOnly && roster.length > 0 ? <CustomSelect label={memberPicker ? '提及成员' : '回复员工'}
-            value={mentions[0] ?? recipient?.id ?? ''} disabled={closed || sending || optimization.running || (!memberPicker && textMentions.length>0)}
-            options={[...(joined || !available.length ? [{value:'',label:'群聊'}] : []),
+          <button type="button" className="icon-button" ref={toolTrigger} aria-label="更多工具" data-tooltip="更多工具" aria-expanded={toolsOpen}
+            aria-haspopup="menu" onClick={()=>setToolRoom(toolsOpen ? null : roomId)}><Icon name="plus" size={18}/></button>
+          <ActionMenu label="更多工具" anchor={toolTrigger} open={toolsOpen} onOpenChange={open=>setToolRoom(open ? roomId : null)}>
+            {savePreferences && <button type="button" role="menuitem" aria-label="命令面板" aria-expanded={commandsOpen}
+              disabled={closed || sending || optimization.running || !!voice.state}
+              onClick={() => commandsOpen ? closeCommands() : setCommandsExplicit(true)}><Icon name="slash" size={16}/>命令面板</button>}
+            {privateRoom && isDesktop && !optimization.running && <button type="button" role="menuitem" disabled={!canOptimize || !commandDraft.trim() || sending || staging || !!voice.state}
+              onClick={() => { if (activeToken) updateDraft({text:commandDraft}); optimize(commandDraft); }}><Icon name="optimize" size={16}/>润色提问</button>}
+            {privateRoom && isDesktop && <button type="button" role="menuitem" disabled={sending || staging} onClick={()=>setSidePanel({type:'image',roomId})}><Icon name="image" size={16}/>图片创作</button>}
+            {!closed && !peer && <button type="button" role="menuitem" onClick={openMeeting}><Icon name="mic" size={16}/>会议录音与纪要</button>}
+            {!closed && !peer && !project?.joinedLinkId && <button type="button" role="menuitem" onClick={schedule}><Icon name="clock" size={16}/>定时任务</button>}
+            {project && !viewOnly && roster.length > 0 && <div onClick={event=>event.stopPropagation()} onKeyDown={event=>event.stopPropagation()}><CustomSelect label={memberPicker ? '提及成员' : '回复员工'}
+            value={mentions[0] ?? (mentionsAll(draft.text) ? ALL_MENTION_ID : '')} disabled={closed || sending || optimization.running}
+            options={[{value:'',label:'群聊'},
               ...(canMentionAll ? [{ value: ALL_MENTION_ID, label: '@所有人' }] : []),
               ...roster.map(e => ({ value:e.id, label:'@' + e.name + (memberPicker ? ' · ' + e.badge +
                 (e.badge === '外部员工' && e.partnerName ? ' · ' + e.partnerName : '') : '') }))]}
             onChange={target => {
-              if (!memberPicker || !target) { updateDraft({target,recipients:undefined}); return; }
+              setToolRoom(null);
+              if (!target) return;
               const name = target === ALL_MENTION_ID ? '所有人' : roster.find(e => e.id === target)?.name;
-              if (!name || mentions.includes(target)) return;
+              if (!name || mentions.includes(target) || (target === ALL_MENTION_ID && mentionsAll(draft.text))) return;
               const text = [draft.text.trimEnd(), '@' + name + ' '].filter(Boolean).join(' ');
               updateDraft({text,target:'',recipients:undefined});
               setCaret(text.length);
               if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => textarea.current?.focus());
-            }} /> : null}{staging && <small role="status">正在添加附件…</small>}</div>
+            }} /></div>}
+          </ActionMenu>
+          <button type="button" className="icon-button" aria-label="添加附件" data-tooltip="添加附件" disabled={closed || staging || sending || draft.attachments.length >= CHAT_LIMITS.attachments} onClick={() => stage()}><Icon name="paperclip" size={18} /></button>
+          <input hidden type="file" multiple ref={imagePicker} accept="image/png,image/jpeg,image/webp,image/gif" onChange={event=>{
+            const files = Array.from(event.target.files);
+            event.target.value = '';
+            if (files.length) void stage(files);
+          }}/>
+          <button type="button" className="icon-button" aria-label="添加图片" data-tooltip="添加图片" disabled={closed || staging || sending || draft.attachments.length >= CHAT_LIMITS.attachments} onClick={()=>imagePicker.current?.click()}><Icon name="image" size={18}/></button>
+          {optimization.running && <button type="button" className="icon-button" aria-label="停止优化" data-tooltip="停止优化" onClick={optimization.cancel}><Icon name="stop" size={16}/></button>}
+          {draft.optimizedFrom && !optimization.running && <button type="button" className="text-button" disabled={sending || !!voice.state}
+            onClick={() => { updateDraft({text:draft.optimizedFrom}); setCaret(draft.optimizedFrom.length); textarea.current?.focus(); }}>还原原文</button>}
+          {namedRecipients.length>1 ? <small className="composer-recipients" title={'根据消息中的 @ 发送给 ' + namedRecipients.join('、')} role="status">
+            {namedRecipients.map(name=>'@'+name).join(' ')}
+          </small> : null}{staging && <small role="status">正在添加附件…</small>}</div>
           <div className="composer-actions">
             {viewOnly ? null : !peer && !hasModel ? <button className={steward ? "quiet-button" : "primary-button"} onClick={configureModel} title="此员工尚无可用模型">{missingModel?.name}配置模型</button> : <>
               {!voice.state && !optimization.running && steering && (draft.text.trim() || steerImages) && <button type="button" className="secondary-button" disabled={sending || staging} onClick={steer} title="让当前员工在下一步读到这段补充">本轮插话</button>}

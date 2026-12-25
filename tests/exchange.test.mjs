@@ -112,7 +112,7 @@ test('local export projects only individually selected text, asks before file cr
   assert.equal(existsSync(f.path), false);
   const preview = await f.call('export', selection);
   assert.deepEqual(preview.pack.skills, [{ name: '对照检查', description: '核对数字', body: '逐行比较，保留依据。' }]);
-  assert.deepEqual(preview.pack.templates, [{ name: '资料研究员', role: '资料', prompt: '只采用有出处的资料。' }]);
+  assert.deepEqual(preview.pack.templates, [{ name: '资料研究员', role: '资料研究', prompt: '只采用有出处的资料。' }]);
   store.updateTemplate('researcher', { prompt: '审阅后另存的本机内容' }, owner);
   assert.deepEqual(await f.decide(preview, true), { saved: true });
   const file = readFileSync(f.path, 'utf8');

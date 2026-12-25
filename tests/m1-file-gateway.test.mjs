@@ -134,6 +134,8 @@ test('hash, quota, missing actor and external-download authorization fail closed
   assert.throws(() => deliver('huge', { data: Buffer.alloc(MAX_FILE_BYTES + 1) }), { code: 'file/quota-exceeded' });
   assert.throws(() => deliver('no-actor', { actor: undefined }), { code: 'auth/missing-identity' });
   const request = { projectId: 'p', relPath: 'a.txt', actor: peer };
+  assert.equal((await runtime.fileGateway.readProjectBytes(request)).data.toString(), 'a');
+  await runtime.workspaceStore.updateProject('p', { allowExternalDownload:false }, owner);
   await assert.rejects(runtime.fileGateway.readProjectFile({ ...request, externalDownload: true }), { code: 'auth/file-access-denied' });
   assert.equal((await runtime.fileGateway.readProjectFile(request)).text, 'a');
   await assert.rejects(runtime.fileGateway.readProjectBytes(request), { code: 'auth/file-access-denied' });

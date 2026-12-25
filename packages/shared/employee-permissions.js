@@ -8,7 +8,7 @@ export const PERMISSION_PRESETS = Object.freeze({
   danger_full_access: Object.freeze({ sandbox: 'danger_full_access', approval: 'never', reviewer: 'user' }),
 });
 export const PERMISSION_LABELS = Object.freeze({
-  read_only: '只读', workspace_write: '工作区自动', auto_review: '自动代审', danger_full_access: '完全访问',
+  read_only: '只读', workspace_write: '项目文件夹自动', auto_review: '智能把关', danger_full_access: '完全访问',
 });
 
 export function employeePolicy(input = {}, current = {}) {

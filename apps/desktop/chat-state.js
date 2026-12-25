@@ -1,6 +1,6 @@
 import { CHAT_LIMITS } from '../../packages/shared/collaboration-limits.js';
 import { liveTool, toolTurnTrace, activityUpdate } from '../../packages/shared/tool-status.js';
-import { extractMentionedEmployeeIds } from '../../packages/shared/mentions.js';
+import { extractMentionedEmployeeIds, mentionsAll } from '../../packages/shared/mentions.js';
 
 export const terminalStatuses = new Set(['committed', 'failed', 'cancelled', 'interrupted', 'outcome_unknown']);
 export const roomOf = selection => selection.roomId ?? selection.projectId ?? `private:local-owner:owner:${selection.employeeId ?? 'steward'}`;
@@ -153,16 +153,14 @@ export function authorOf(message, data) {
 export function mentionsOwner(message, displayName) {
   if (!message?.authorPrincipalId || message.authorPrincipalId === ownerPrincipalId) return false;
   const name = displayName?.trim() || '我';
-  return extractMentionedEmployeeIds(message.text, [{ id: ownerPrincipalId, name }]).length > 0;
+  return mentionsAll(message.text) || extractMentionedEmployeeIds(message.text, [{ id: ownerPrincipalId, name }]).length > 0;
 }
 export function quoteExcerpt(text = '') {
   return text.replace(/\*\*|__|~~|`+/g, '').replace(/^[ \t]*(?:(?:#{1,6}(?:[ \t]+|$))|(?:>[ \t]*))+/gm, '').replace(/\s+/g, ' ').trim();
 }
-export function quoteOf(message, data, project) {
+export function quoteOf(message, data) {
   const author = authorOf(message, data);
-  const employeeId = message.authorPrincipalId?.startsWith('local:') ? message.authorPrincipalId.slice('local:'.length) : null;
-  const target = project?.members?.some(member => member.principalId === `local:${employeeId}`) && data.employees.some(employee => employee.id === employeeId && employee.status !== 'disabled') ? employeeId : undefined;
-  return { replyTo: { messageId: message.messageId, senderName: author.name, excerpt: quoteExcerpt(message.text || message.attachments?.map(a => a.name).join('、') || '附件').slice(0, 4000) }, ...(target ? { target } : {}) };
+  return { replyTo: { messageId: message.messageId, senderName: author.name, excerpt: quoteExcerpt(message.text || message.attachments?.map(a => a.name).join('、') || '附件').slice(0, 4000) } };
 }
 export function appendAttachments(existing, incoming) {
   const merged = [...existing];

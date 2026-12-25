@@ -4,7 +4,7 @@
 
 ## 从源码打包
 
-在仓库的 `server` 目录运行 `./package.sh`，用 Node.js 24 和 tar 生成 `crewlink-server-1.0.0.tgz`。清单只包含站点服务、网页、运维脚本和许可证，排除配置、数据库和用户数据。站点按 [Apache-2.0](./LICENSE) 授权，可自用、商用、修改与再分发。发布包附带 LICENSE 和 NOTICE。
+在仓库的 `server` 目录运行 `./package.sh`，用 Node.js 24 和 tar 生成 `crewlink-server-1.0.0.tgz`。清单只包含站点服务、网页、运维脚本和许可证，排除配置、数据库和用户数据。站点按 [MIT](./LICENSE) 授权，可自用、商用、修改与再分发。发布包附带 LICENSE 和 NOTICE。
 
 ## Linux 单机安装
 

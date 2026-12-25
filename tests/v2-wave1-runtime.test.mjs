@@ -370,7 +370,9 @@ test('external roles restrict project edits, assignment and copies independently
   const { id: projectId, localDir } = await f.invoke('project:create', { name: '协作范围', includeSteward: true });
   const employee = await f.invoke('employee:create', { name: '协作员工' });
   const { id: linkId, inviteCode, accessLevel } = await f.invoke('link:createInvite', { kind: 'project_group', projectId });
-  assert.equal(accessLevel, 'read_only');
+  assert.equal(accessLevel, 'coordinate');
+  assert.equal(store.getProject(projectId).allowExternalDownload,true);
+  await f.invoke('link:updateInviteGrant', {linkId,accessLevel:'read_only'});
   const { roomId } = await f.invoke('link:joinByCode', { inviteCode, broughtEmployeeIds: [employee.id] });
   const [human, peer] = Object.keys(store.getProject(projectId).grants).sort();
   const actor = {kind: 'peer-human', callerId: 'guest', nodeId: human.slice(6)};
@@ -387,25 +389,26 @@ test('external roles restrict project edits, assignment and copies independently
   for (const principal of [human,peer]) {
     const cap = store.capabilities(projectId, principal);
     assert.equal(cap.canChat, true);
-    assert.equal(cap.canInvokeEmployees, false);
-    assert.equal(cap.canModifyOriginal, false);
+    assert.equal(cap.canInvokeEmployees, true);
+    assert.equal(cap.canModifyOriginal, true);
   }
   await files.writeProjectFile({ ...request, relPath:'new.txt', text:'新增' });
   const change = () => files.writeProjectFile({ ...request, expectedSha256: source.sha256, text:'已修改' });
-  await assert.rejects(change(), { code: 'auth/file-access-denied' });
-  await assert.rejects(files.editProjectFile({ ...request, oldText:'原件', newText:'已修改' }), { code:'auth/file-access-denied' });
+  await change();
+  assert.equal((await files.readProjectBytes(request)).data.toString(), '已修改');
+  await f.invoke('project:setExternalDownload', {projectId,allowExternalDownload:false});
   const policy = (principalId, accessLevel) => f.invoke('project:setExternalPolicy', { projectId, principalId, accessLevel });
   await policy(human, 'coordinate');
   assert.equal(store.capabilities(roomId, owner).isOwner, false);
   await assert.rejects(f.invoke('project:addMember',{projectId:roomId,employeeId:'steward'}),{code:'auth/project-owner-required'});
   await assert.rejects(f.invoke('project:setExternalDownload',{projectId:roomId,allowExternalDownload:true}),{code:'auth/project-owner-required'});
-  await change();
   assert.equal(readFileSync(join(localDir, request.relPath),'utf8'),'已修改');
   await assert.rejects(files.readProjectFile({...request,relPath:'../other.txt'}),{code:'file/unsafe-path'});
   await assert.rejects(files.readProjectBytes(request), { code: 'auth/file-access-denied' });
   await f.invoke('project:setExternalDownload', { projectId, allowExternalDownload: true });
   assert.equal((await files.readProjectBytes(request)).data.toString(), '已修改');
   await policy(peer, 'read_only');
+  await assert.rejects(files.editProjectFile({ ...request, oldText:'已修改', newText:'越权' }), { code:'auth/file-access-denied' });
   await f.restart();
   // U-210: editing a brought employee changes the whole device grant, including after restart.
   assert.equal(f.runtime.workspaceStore.capabilities(projectId, human).canInvokeEmployees,false);
@@ -415,9 +418,9 @@ test('external roles restrict project edits, assignment and copies independently
   await assert.rejects(policy(human, 'coordinate'), { code: 'auth/not-member' });
 });
 
-test('legacy invitation and project grants keep their previous file and assignment ceilings until explicitly changed', async t => {
+test('legacy chat_only project and joined grants migrate to collaboration while explicit download restrictions persist', async t => {
   const f = fixture(t);
-  const {id:projectId} = await f.invoke('project:create',{name:'旧授权'});
+  const {id:projectId} = await f.invoke('project:create',{name:'旧授权', allowExternalDownload:false});
   const {id:linkId,inviteCode} = await f.invoke('link:createInvite',{kind:'project_group',projectId});
   const {roomId} = await f.invoke('link:joinByCode',{inviteCode});
   const row = f.runtime.workspaceStore.getProject(projectId);
@@ -433,14 +436,14 @@ test('legacy invitation and project grants keep their previous file and assignme
   const store = f.runtime.workspaceStore;
   for (const cap of [store.capabilities(projectId,principal), store.capabilities(roomId,owner)]) {
     assert.equal(cap.canChat,true);
-    assert.equal(cap.canInvokeEmployees,false);
-    assert.equal(cap.fileGrant,'chat_only');
+    assert.equal(cap.canInvokeEmployees,true);
+    assert.equal(cap.fileGrant,'read_and_deliver');
     assert.equal(cap.allowExternalDownload,false);
   }
   assert.equal(store.listOutgoingLinks(owner)[0].fileGrant,'read_only');
   await f.invoke('link:updateInviteGrant',{linkId,accessLevel:'participate'});
   assert.equal(store.capabilities(roomId,owner).fileGrant,'read_and_deliver');
-  assert.equal(store.capabilities(roomId,owner).canModifyOriginal,false);
+  assert.equal(store.capabilities(roomId,owner).canModifyOriginal,true);
 });
 
 test('v2 local project invite/join adds peer and brought employees, grant updates reach file gateway, revoke disconnects all', async t => {
@@ -629,4 +632,39 @@ test('provider model chip removals persist without accepting forged discovery or
   assert.deepEqual(rotated.discoveredModels, ['remote-a']);
   const rediscovered = await f.invoke('provider:discoverAccount', { accountId: first.id });
   assert.deepEqual(rediscovered.account.discoveredModels, ['remote-a', 'remote-b']);
+});
+
+test('旧版只读邀请码修改历史和下载开关时保留单独的无文件权限',async t=>{
+  const f = fixture(t);
+  const {id:projectId} = await f.invoke('project:create',{name:'旧版观察'});
+  const {id:linkId,inviteCode} = f.runtime.workspaceStore.createInvite({kind:'project_group',projectId,accessLevel:'read_only'},owner);
+  const db = new DatabaseSync(join(f.dataDir,'workspace.sqlite'));
+  const payload = JSON.parse(Buffer.from(inviteCode.split('/').at(-1),'base64url'));
+  payload.fileGrant = 'chat_only';
+  const oldCode = 'crewlink://v1/' + Buffer.from(JSON.stringify(payload)).toString('base64url');
+  try { db.prepare("UPDATE outgoing_links SET fileGrant='chat_only',inviteCode=? WHERE id=?").run(oldCode,linkId); }
+  finally { db.close(); }
+  const preview = await f.invoke('link:previewInvite',{inviteCode:oldCode});
+  assert.equal(preview.fileGrant,'chat_only');
+  assert.equal(preview.allowExternalDownload,false);
+  const link = await f.invoke('link:joinByCode',{inviteCode:oldCode});
+  const principal = 'human:'+link.peerNodeId;
+  const verify = () => {
+    const store = f.runtime.workspaceStore;
+    for (const cap of [store.capabilities(projectId,principal),store.capabilities(link.roomId,owner)]) {
+      assert.equal(cap.canChat,false);
+      assert.equal(cap.canInvokeEmployees,false);
+      assert.equal(cap.allowExternalDownload,false);
+      assert.equal(cap.fileGrant,'chat_only');
+      assert.deepEqual(cap.fileIds,[]);
+    }
+  };
+  verify();
+  await f.invoke('link:updateInviteGrant',{linkId,historyScope:'all'});
+  for (const allowExternalDownload of [false,true]) {
+    await f.invoke('project:setExternalDownload',{projectId,allowExternalDownload});
+    verify();
+  }
+  await f.restart();
+  verify();
 });

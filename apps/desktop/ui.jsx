@@ -9,10 +9,10 @@ export function Toast({ children, onUndo, onClose, className = '' }) {
     {onClose && <button type="button" aria-label="关闭提示" onClick={onClose}><Icon name="close" size={16} /></button>}
   </div>;
 }
-export function PageHeader({ title, tabs, stacked = false, children }) {
-  return <header className={`page-header module-header${stacked ? ' is-stacked' : ''}`}>
+export function PageHeader({ title, tabs, actionsRef, children }) {
+  return <header className="page-header">
     <div className="page-title"><h1>{title}</h1>{tabs}</div>
-    {children}
+    <div className="header-actions" ref={actionsRef}>{children}</div>
   </header>;
 }
 export function Icon({ name, size = 20 }) {
@@ -58,12 +58,12 @@ export function Form({ danger = false, submit, children, label = '保存', class
     {modal ? <div className="modal-body"><fieldset disabled={busy || locked} className="modal-fieldset">{children}</fieldset></div> : <fieldset disabled={busy || locked}>{children}</fieldset>}<div className={`form-footer modal-foot ${footerClassName}`}>{footerStart ?? <span role="alert" className="error">{error}</span>}{onCancel && <button data-initial-focus={danger || undefined} className="secondary-button" type="button" onClick={onCancel}>取消</button>}<button className={danger ? 'primary-button danger-button' : 'primary-button'} type="submit" disabled={busy || locked || disabled}>{busy ? '正在保存…' : label}</button></div>{footerStart && error && <p role="alert" className="error">{error}</p>}
   </form>;
 }
-export function Field({ label, hint, children, ...props }) {
+export function Field({ label, hint, children, row = false, settingId, ...props }) {
   const id = useId();
   const labelNode = hint
     ? <div className="field-label-row"><label htmlFor={id}>{label}</label><InfoTip label={`${typeof label === 'string' ? label : '字段'}说明`} text={hint} /></div>
     : <label htmlFor={id}>{label}</label>;
-  return <div className="field">{labelNode}{children ? (isValidElement(children) ? cloneElement(children, { id, ...(typeof children.type === 'string' ? { 'aria-label': typeof label === 'string' ? label : undefined } : { label: typeof label === 'string' ? label : undefined }) }) : children) : <input id={id} {...props} />}</div>;
+  return <div className={row ? "field setting-row" : "field"} data-setting-id={settingId}>{labelNode}{children ? (isValidElement(children) ? cloneElement(children, { id, ...(typeof children.type === 'string' ? { 'aria-label': typeof label === 'string' ? label : undefined } : { label: typeof label === 'string' ? label : undefined }) }) : children) : <input id={id} {...props} />}</div>;
 }
 export const toolLabel = name => ({ read_project_files:'批量读取项目文件',search_project_files:'检索项目文件',edit_project_file:'局部修改项目文件',list_project_files: '查看项目文件', read_project_file: '读取项目文件', create_deliverable: '生成交付文档', write_project_file: '修改项目文件', read_chat_attachment: '查看聊天附件', ask_user_choice: '询问你的选择', sensitive_read: '读取项目资料', file_delivery: '写入交付文档', external_tool: '使用外部工具', cross_endpoint_elevation: '跨端授权' })[name] ?? '工具操作';
 export function errorText(error) {
@@ -71,14 +71,14 @@ export function errorText(error) {
   const known = {
     'update/busy':'还有任务在处理，请完成后再重启。',
     'update/unavailable':'当前应用无法检查更新，请使用完整安装包升级。',
-    'link/invalid-code':'请粘贴完整、有效的联结码。',
+    'link/invalid-code':'请粘贴完整、有效的邀请码。',
     'link/invalid-employees':'所选员工已变化，请重新选择在职员工。',
     'link/invite-unavailable':'邀请已失效，请向发起人确认。',
-    'auth/chat-denied':'当前联结不能发言，请检查权限和在线状态。',
-    'auth/employee-invocation-denied':'当前联结不能安排该员工。',
+    'auth/chat-denied':'当前连接不能发言，请检查权限和在线状态。',
+    'auth/employee-invocation-denied':'当前连接不能安排该员工。',
     'partner/denied':'成员或权限已变更，请重新核对。',
     'partner/timeout':'连接超时，请确认发起人在线。',
-    'partner/unavailable':'无法建立联结，请检查网络和邀请状态。',
+    'partner/unavailable':'无法建立连接，请检查网络和邀请状态。',
     'attachment/not-regular': '仅支持添加普通文件，无法添加设备或其他特殊文件。',
     'attachment/directory': '暂不支持直接添加文件夹，请先压缩或选择其中的文件。',
     'attachment/missing': '文件不存在或已移动，请重新复制文件。',
@@ -94,7 +94,7 @@ export function errorText(error) {
     'knowledge/entry-unavailable':'这条记忆已不可用，请刷新后重试。',
     'knowledge/suggestion-unavailable':'这条建议已变化，请刷新后重试。',
     'knowledge/project-unavailable':'项目已变更，请重新选择项目。',
-    'provider/default-model-required':'模型已不可用，请在「模型与引擎」中重新选择。',
+    'provider/default-model-required':'模型已不可用，请在「模型与用量」中重新选择。',
     'meeting/invalid-settings':'请检查转写地址、模型和语言。地址需使用 HTTPS 或本机回环，不能含凭据、查询参数或片段。',
     'meeting/invalid-key':'请检查 API Key，确认密钥只填在密钥栏且不含空格或换行。',
     'meeting/key-storage':'系统安全存储不可用，未能保存转写密钥。',
@@ -123,7 +123,7 @@ export function errorText(error) {
     'delivery/file-unavailable':'文件已变化、授权已失效或本次会话已结束，请重新确认文件。',
     'delivery/not-found':'找不到指定的交付版本，请刷新后重新选择。',
     'attachment/vision-unsupported':'当前模型不支持读取图片，请改用支持看图的模型。',
-    'attachment/vision-limit':'单次看图合计不超过 50 MiB，请分批发送。','attachment/vision-format':'看图仅支持 PNG、JPEG 和 WebP，请检查图片格式。','attachment/vision-changed':'员工或模型已变化，请核对后重新添加图片。','run/light-limit':'独立复核名额已满，请稍后再试。', 'auth/file-access-denied':'当前员工没有这项文件权限。','file/protected-path':'该文件受保护，无法读取或修改。', 'attachment/too-many': `每条消息最多添加 ${CHAT_LIMITS.attachments} 个附件。`, 'attachment/too-large': '单个附件不能超过 50 MB。', 'file/quota-exceeded': '单个附件不能超过 50 MB。', 'attachment/invalid-image': '剪贴板图片无效或为空。', 'attachment/unsupported-type': '仅支持 PNG、JPEG、WEBP 或 GIF 图片。', 'run/employee-busy': '该员工正在回复中，请稍候、先停止或 @ 其他成员。', 'interaction/not-pending': '这道问题已结束，请查看员工的最新回复。', 'interaction/invalid-response': '请选择有效选项，或填写自定义回答。', 'approval/already-decided': '此操作已经处理。', 'mcp/invalid': '配置格式不正确，请检查 JSON、URL 或字段内容。', 'mcp/missing-field': '请填写必填配置。', 'mcp/config-too-large': '配置过大，请拆分后导入。', 'preview/unavailable': '浏览器仅供界面预览，请在桌面端完成此操作。', 'provider/key-required': '请先保存 API Key。', 'provider/request-failed': '模型连接失败，请检查密钥、服务地址和模型。', 'project/archived': '群聊已解散，无法继续写入。', 'file/project-unavailable': '群聊已解散或目录不可用。', 'file/unsafe-path': '目录含符号链接或路径不可访问，请更换本机目录。', 'file/open-failed': '无法打开，请检查文件位置，或选择其他应用或另存为。', 'auth/room-access-denied': '员工不在项目中，或群聊已解散。', 'employee/unavailable': '员工不可用，请选择其他员工。', 'ipc/invalid-payload': '填写内容不符合要求，请检查后重试。', 'run/not-active': '本次回复已经结束。', 'desktop/operation-failed': '操作未完成，请检查填写内容、本机目录或系统密钥存储。' };
+    'attachment/vision-limit':'单次看图合计不超过 50 MB，请分批发送。','attachment/vision-format':'看图仅支持 PNG、JPEG 和 WebP，请检查图片格式。','attachment/vision-changed':'员工或模型已变化，请核对后重新添加图片。','run/light-limit':'独立复核名额已满，请稍后再试。', 'auth/file-access-denied':'当前员工没有这项文件权限。','file/protected-path':'该文件受保护，无法读取或修改。', 'attachment/too-many': `每条消息最多添加 ${CHAT_LIMITS.attachments} 个附件。`, 'attachment/too-large': '单个附件不能超过 50 MB。', 'file/quota-exceeded': '单个附件不能超过 50 MB。', 'attachment/invalid-image': '剪贴板图片无效或为空。', 'attachment/unsupported-type': '仅支持 PNG、JPEG、WEBP 或 GIF 图片。', 'run/employee-busy': '该员工正在回复中，请稍候、先停止或 @ 其他成员。', 'interaction/not-pending': '这道问题已结束，请查看员工的最新回复。', 'interaction/invalid-response': '请选择有效选项，或填写自定义回答。', 'approval/already-decided': '此操作已经处理。', 'mcp/invalid': '配置格式不正确，请检查 JSON、URL 或字段内容。', 'mcp/missing-field': '请填写必填配置。', 'mcp/config-too-large': '配置过大，请拆分后导入。', 'preview/unavailable': '浏览器仅供界面预览，请在桌面端完成此操作。', 'provider/key-required': '请先保存 API Key。', 'provider/request-failed': '模型连接失败，请检查密钥、服务地址和模型。', 'project/archived': '群聊已解散，无法继续写入。', 'file/project-unavailable': '群聊已解散或目录不可用。', 'file/unsafe-path': '目录含符号链接或路径不可访问，请更换本机目录。', 'file/open-failed': '无法打开，请检查文件位置，或选择其他应用或另存为。', 'auth/room-access-denied': '员工不在项目中，或群聊已解散。', 'employee/unavailable': '员工不可用，请选择其他员工。', 'ipc/invalid-payload': '填写内容不符合要求，请检查后重试。', 'run/not-active': '本次回复已经结束。', 'desktop/operation-failed': '操作未完成，请检查填写内容、本机目录或系统密钥存储。' };
   return Object.entries(known).find(([key]) => code.includes(key))?.[1] ?? '操作未完成，请稍后重试。';
 }
 

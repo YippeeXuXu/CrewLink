@@ -4,11 +4,11 @@ import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { searchSettings, settingTarget } from '../apps/desktop/settings-search.js';
+import { searchSettings, settingTarget, rankedMatches, officeSections } from '../apps/desktop/settings-search.js';
 
-test('U-205 · 设置检索直达自动记忆，管家操作以中文显示且不露出工具参数', async () => {
+test('U-205 · 工作台检索直达自动记忆，管家操作以中文显示且不露出工具参数', async () => {
   for (const term of ['自动记忆','自动记事','立即整理近期会话']) {
-    assert.equal(searchSettings(term)[0].label, '记忆知识库');
+    assert.equal(rankedMatches(officeSections,term)[0].label, '记忆知识库');
     assert.equal(settingTarget(term), 'auto-memory');
   }
   const bundle = await build({ entryPoints:[fileURLToPath(new URL('../apps/desktop/components/LiveActivityPopover.jsx',import.meta.url))],
@@ -78,7 +78,9 @@ test('provider form exposes protocol and presets separately; heatmap omits futur
     import { usageCalendar } from './packages/shared/usage-calendar.js';
     export const account = render(<ProviderDialog presets={preview.presets} />);
     export const editing = render(<ProviderDialog account={preview.providerAccounts[0]} presets={preview.presets} />);
-    export const summaries = render(<ModelSettings data={preview} />);
+    export const summaries = render(<ModelSettings data={{...preview, defaultModelConfig:{providerAccountId:preview.providerAccounts[0].id,modelId:'gpt-5'}}} />);
+    export const empty = render(<ModelSettings data={{...preview, providerAccounts:[]}} />);
+    export const fixed = render(<ModelSettings data={{...preview, defaultModelConfig:{providerAccountId:preview.providerAccounts[0].id,modelId:'deepseek-chat'}}} />);
     export const heatmap = render(<UsageHeatmap dailySeries={usageCalendar(new Date(2026, 11, 13))} />);
     export const heatmap20 = render(<UsageHeatmap dailySeries={usageCalendar(new Date(2026, 11, 13), { weeks: 20 })} />);
     export const im = render(<IntegrationsPanel />);
@@ -99,11 +101,17 @@ test('provider form exposes protocol and presets separately; heatmap omits futur
   assert.match(editing, />编辑模型供应<\/h2>/);
   assert.match(editing, /获取可用模型.*<details class="settings-disclosure provider-model-picker"><summary><strong>可用模型 · 已选 \d+ \/ \d+<\/strong><\/summary>.*搜索模型.*仅看已选/s);
   assert.match(editing, /danger-text[^>]*>删除<\/button>/);
-  assert.equal((summaries.match(/class="soft-card provider-account"/g) ?? []).length, 7);
+  assert.match(summaries, /<h4>全局默认模型<\/h4>.*<fieldset[^>]*class="settings-card".*class="field setting-row".*默认模型.*class="field setting-row".*默认回答深度/s);
+  assert.doesNotMatch(summaries, /soft-card|default-model-fields/);
+  assert.match(module.exports.empty, /添加平台/);
+  assert.doesNotMatch(module.exports.empty, /默认模型|默认回答深度|尚未添加平台/);
+  assert.match(module.exports.fixed, /默认模型/);
+  assert.doesNotMatch(module.exports.fixed, /默认回答深度/);
+  assert.equal((summaries.match(/class="provider-account"/g) ?? []).length, 7);
   assert.equal((summaries.match(/aria-haspopup="dialog"/g) ?? []).length, 7 + 1);
   assert.doesNotMatch(summaries, /account-config|provider-modal|type="password"|收起/);
-  assert.match(summaries, /provider-protocol/);
-  assert.match(summaries, /\+ 添加供应商<\/button>/);
+  assert.doesNotMatch(summaries, /provider-protocol|model-count|已启用模型|OpenAI 兼容/);
+  assert.match(summaries, /\+ 添加平台<\/button>/);
   for (const name of ['DeepSeek', 'OpenAI', 'Anthropic', 'OpenRouter', '硅基流动', 'Magpie']) assert.ok(account.includes('>' + name + '</button>'), name);
   assert.match(account, /class="secondary-button"[^>]*>获取可用模型/); assert.match(account, /provider-modal-foot/);
   assert.match(account, /https:\/\/api.example.com\/v1\/chat\/completions/);
@@ -177,7 +185,7 @@ test('provider form tests current unsaved fields, toggles key visibility and cle
     `,
     'react/jsx-runtime': `export const Fragment = 'fragment'; export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx;`,
     './api.js': `export const invoke = (channel, payload) => globalThis.probe(channel, payload);`,
-    './ui.jsx': `export const Field = 'field', Form = 'form', Icon = 'icon', Avatar = 'avatar'; export const errorText = String;`,
+    './ui.jsx': `export const Field = 'field', Form = 'form', Icon = 'icon', Avatar = 'avatar', Modal = 'modal'; export const errorText = String;`,
     './components/Select.jsx': `export const CustomSelect = 'select', GroupedModelSelect = 'models';`,
   };
   const result = await build({ stdin: { contents: `export { ProviderDialog } from './apps/desktop/ModelSettings.jsx'; export { begin } from 'react';`, resolveDir: fileURLToPath(new URL('..', import.meta.url)) }, bundle: true, write: false, format: 'cjs', jsx: 'automatic', plugins: [{ name: 'provider-state-fixture', setup(builder) {
@@ -234,7 +242,7 @@ test('provider dialog preserves drafts on failure, stays open after discovery, a
     `,
     'react/jsx-runtime': `export const Fragment = 'fragment'; export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx;`,
     './api.js': `export const invoke = (channel, payload) => globalThis.probe(channel, payload);`,
-    './ui.jsx': `export const Field = 'field', Icon = 'icon'; export const errorText = error => error.message;`,
+    './ui.jsx': `export const Field = 'field', Icon = 'icon', Avatar = 'avatar', Modal = 'modal'; export const errorText = error => error.message;`,
     './components/Select.jsx': `export const CustomSelect = 'select', GroupedModelSelect = 'models';`,
   };
   const result = await build({ stdin: { contents: `export { AccountCard, ProviderDialog, default as ModelSettings } from './apps/desktop/ModelSettings.jsx'; export { begin } from 'react';`, resolveDir: fileURLToPath(new URL('..', import.meta.url)) }, bundle: true, write: false, format: 'cjs', jsx: 'automatic', plugins: [{ name: 'provider-dialog-fixture', setup(builder) {
@@ -360,6 +368,10 @@ test('provider dialog preserves drafts on failure, stays open after discovery, a
   begin(true);
   const settings = () => { begin(); return ModelSettings({ data: { providerAccounts: [saved], presets }, refresh }); };
   find(settings(), node => node.type === 'button').props.onClick();
+  const quick = find(settings(), node => node.type?.name === 'StewardSetup');
+  assert.equal(find(settings(), node => node.type === ProviderDialog), undefined);
+  assert.equal(quick.props.data.providerAccounts[0].id, saved.id);
+  quick.props.manage();
   let editor = find(settings(), node => node.type === ProviderDialog);
   assert.equal(editor.props.account, undefined);
   editor.props.onClose(); assert.equal(find(settings(), node => node.type === ProviderDialog), undefined);
@@ -385,9 +397,12 @@ test('provider dialog preserves drafts on failure, stays open after discovery, a
 });
 
 test('U-211 · 更新状态从 IPC 回读，检查、下载、回退和重启各由独立操作触发', async () => {
-  for (const term of ['检查更新','热更新','更新源','回退']) {
-    assert.equal(searchSettings(term)[0].label,'通用与关于');
-    assert.equal(settingTarget(term),term === '更新源' ? 'update-source' : 'version');
+  for (const [term, section, target] of [
+    ['检查更新','通用与更新','version'], ['热更新','通用与更新','version'],
+    ['更新源','网络与更新源','update-source'], ['回退','运行与操作记录','recovery'],
+  ]) {
+    assert.equal(searchSettings(term)[0].label, section);
+    assert.equal(settingTarget(term), target);
   }
   const result = await build({entryPoints:[fileURLToPath(new URL('../apps/desktop/Settings.jsx',import.meta.url))],
     bundle:true,write:false,jsx:'automatic',platform:'node',format:'cjs',packages:'external'});
@@ -413,7 +428,8 @@ test('U-211 · 更新状态从 IPC 回读，检查、下载、回退和重启各
   }}};
   runInNewContext(result.outputFiles[0].text, {module,exports:module.exports,require:id => id === 'react' ? react : require(id),
     window,console,URL,setTimeout:fn => { poll=fn; },clearTimeout:()=>{}});
-  const draw = () => { cursor=0; return module.exports.UpdateSettings(); };
+  let sourceOnly = false, recovery = false;
+  const draw = () => { cursor=0; return module.exports.UpdateSettings({sourceOnly,recovery}); };
   const nodes = el => !el?.props ? [] : [el,...[el.props.children].flat(Infinity).flatMap(nodes)];
   const find = predicate => nodes(draw()).find(predicate)?.props;
   const button = label => find(el => el.type === 'button' && el.props.children === label);
@@ -421,14 +437,18 @@ test('U-211 · 更新状态从 IPC 回读，检查、下载、回退和重启各
   const edit = value => field().onChange({target:{value}});
   const html = () => require('react-dom/server').renderToStaticMarkup(draw());
   draw(); let detach = effect(); await new Promise(setImmediate);
-  assert.match(html(),/当前运行底座版 1\.0\.0/);
+  assert.match(html(),/当前版本 v1\.0\.0/);
   assert.deepEqual(calls,[['update:status',{}]]);
+  assert.equal(field(), undefined);
+  sourceOnly = true;
+  assert.equal(button('检查更新'), undefined);
   for (const value of ['http://mirror.example','file:///tmp/x','https://me:pass@mirror.example','https://mirror.example/#fragment']) {
-    edit(value); assert.equal(button('保存').disabled,true); assert.equal(button('检查更新').disabled,true);
+    edit(value); assert.equal(button('保存').disabled,true); assert.equal(button('检查更新'),undefined);
   }
   edit('https://mirror.example/latest'); await button('保存').onClick();
   assert.equal(field().value,state.source); assert.equal(state.source,'https://mirror.example/latest');
   edit(''); await button('保存').onClick(); assert.equal(state.source,'');
+  sourceOnly = false;
   await button('检查更新').onClick();
   assert.match(html(),/新版本 1\.0\.1 · 3\.8 MB.*下载更新.*改善消息滚动/s);
   assert.equal(button('立即重启生效'),undefined);
@@ -452,10 +472,16 @@ test('U-211 · 更新状态从 IPC 回读，检查、下载、回退和重启各
   await button('下载完整安装包 ↗').onClick();
   assert.deepEqual(calls.at(-1),['system:openExternal',{url:state.fullInstallUrl}]);
   await refresh({status:'error',error:'验签失败',rollbackReason:'上次启动未完成，已自动回退',runningVersion:'1.0.1'});
-  assert.match(html(),/已生效增量版 1\.0\.1.*已自动回退.*验签失败/s);
+  assert.match(html(),/当前版本 v1\.0\.1.*验签失败/s);
+  assert.doesNotMatch(html(),/内置版本|回退/);
+  recovery = true;
+  assert.match(html(),/故障恢复.*内置版本 1\.0\.0.*已自动回退.*验签失败/s);
   await button('回退到内置版本').onClick();
   assert.deepEqual(calls.at(-1),['update:rollback',{}]);
-  assert.match(html(),/待回退到内置版本 1\.0\.0.*立即重启生效/s);
+  assert.match(html(),/立即重启生效<\/button>.*role="status">待回退到内置版本 1\.0\.0</s);
   assert.equal(button('回退到内置版本'),undefined);
+  recovery = false;
+  assert.doesNotMatch(html(),/内置版本|回退/);
+  assert.ok(button('立即重启生效'));
   detach();
 });

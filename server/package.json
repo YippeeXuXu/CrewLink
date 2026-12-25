@@ -5,5 +5,5 @@
   "type": "module",
   "engines": { "node": ">=24" },
   "scripts": { "start": "node main.mjs", "check": "node admin.mjs verify" },
-  "license": "Apache-2.0"
+  "license": "MIT"
 }

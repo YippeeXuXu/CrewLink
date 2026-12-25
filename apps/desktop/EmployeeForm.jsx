@@ -42,21 +42,21 @@ function ConfigurationFields({ fields, change, data, modelField }) {
     change({ ...patch, reasoningEffort: patch.modelId ? selectedEffort({ ...fields, ...patch }, data) : 'inherit' });
   }
   useEffect(() => { if (fields.reasoningEffort !== 'inherit' && effort !== fields.reasoningEffort) change({ reasoningEffort: effort }); }, [effort, fields.reasoningEffort]);
-  return <div className="employee-config">
+  return <div className="employee-config inset-card inset-rows">
     <Field label="工作说明"><textarea rows="4" value={fields.persona.slice(prefix.length)} maxLength={128000 - prefix.length} onChange={e => change({ persona: prefix + e.target.value })} /></Field>
-    <div className="form-grid"><div ref={modelField}><Field label="模型选择"><GroupedModelSelect accounts={data.providerAccounts} value={fields} inherit onChange={changeModel} /></Field></div><Field label="思考强度"><CustomSelect value={effort} options={options} disabled={!supported} onChange={reasoningEffort => change({ reasoningEffort })} /></Field></div>
+    <div className="form-grid"><div ref={modelField}><Field label="模型选择"><GroupedModelSelect accounts={data.providerAccounts} value={fields} inherit onChange={changeModel} /></Field></div><Field label="回答深度"><CustomSelect value={effort} options={options} disabled={!supported} onChange={reasoningEffort => change({ reasoningEffort })} /></Field></div>
   </div>;
 }
 function AvatarEditor({ fields, change, onBusyChange, children }) {
   const [open, setOpen] = useState(false), id = useId();
-  return <><div className="employee-form-head"><button type="button" className="avatar-change" title="更换头像" aria-label="更换头像" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Avatar {...fields} size={64} /><span>更换</span></button><div className="employee-head-fields">{children}<button type="button" className="text-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{open ? '收起头像选择' : '更换头像'}</button></div></div>{open && <div className="employee-avatar-options" id={id}><AvatarPicker value={fields} onChange={change} onBusyChange={onBusyChange} /></div>}</>;
+  return <div className="inset-card inset-body"><div className="employee-form-head"><button type="button" className="avatar-change" title="更换头像" aria-label="更换头像" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><Avatar {...fields} size={64} /><span>更换</span></button><div className="employee-head-fields">{children}<button type="button" className="text-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{open ? '收起头像选择' : '更换头像'}</button></div></div>{open && <div className="employee-avatar-options" id={id}><AvatarPicker value={fields} onChange={change} onBusyChange={onBusyChange} /></div>}</div>;
 }
 function NameInput({ id, value, onChange, onRandom }) {
   return <div className="employee-name-input"><input id={id} value={value} required maxLength={120} onChange={onChange} /><button className="random-name-button" type="button" title="随机换个英文名" aria-label="随机换个英文名" onClick={onRandom}><PixelDice /></button></div>;
 }
 export function SkillWarnings({ warnings }) {
   if (!warnings?.length) return null;
-  return <details className="tool-inventory">
+  return <details className="tool-inventory inset-card inset-body">
     <summary>上次保存时的技能提醒 · {warnings.length} 项</summary>
     {warnings.map(({ skillId, message }) => <p key={skillId} className="skill-warning">{skillId} · {message}</p>)}
   </details>;
@@ -124,9 +124,9 @@ function syncSections(before, after) {
 function SyncPreview({ matched, toggle }) {
   const panel = useRef();
   useEffect(() => { panel.current?.scrollIntoView({ block: 'nearest' }); }, [matched.length]);
-  return <div ref={panel} className="sync-preview ui-card">
+  return <div ref={panel} className="sync-preview">
     <strong>{matched.length ? '勾选要更新的工作说明，未选部分保留原文' : '没有匹配的员工，仅保存模板。'}</strong>
-    {matched.map(({ id, name, persona, sections }) =>
+    <div className="inset-card inset-rows">{matched.map(({ id, name, persona, sections }) =>
       <div key={id}><strong>{name}</strong>
         <p>{persona.changed ? '工作说明 ' + persona.beforeLength + ' → ' + persona.afterLength + ' 字' : '工作说明不变'}</p>
         {sections.map(({ title, before, after, selected }, index) => before !== after && <div key={index}>
@@ -136,7 +136,7 @@ function SyncPreview({ matched, toggle }) {
             <Field label="模板内容"><textarea readOnly rows="4" value={after} /></Field>
           </details>
         </div>)}
-      </div>)}
+      </div>)}</div>
   </div>;
 }
 
@@ -176,7 +176,7 @@ export function TemplateDefaultsForm({ template, data, mutate, onClose }) {
   return <Modal title="模板默认配置" onClose={onClose}><Form footerClassName="employee-modal-foot" label={label} locked={resetting || previewing} disabled={avatarBusy} onCancel={onClose} footerStart={<button type="button" className="secondary-button employee-footer-start" disabled={resetting || avatarBusy || previewing} onClick={async () => { setResetting(true); setResetError(''); try { await mutate('template:reset', { templateKey: template.key }); onClose(); } catch (error) { setResetError(errorText(error)); } finally { setResetting(false); } }}>{resetting ? '正在恢复…' : '恢复默认'}</button>} submit={save}>
     <AvatarEditor fields={fields} change={change} onBusyChange={setAvatarBusy}><h3>{template.name}</h3><p className="muted">{template.role}</p></AvatarEditor>
     <ConfigurationFields fields={fields} change={change} data={data} />
-    {(matchingEmployees.length > 0 || syncEmployees) && <label className="switch-row"><span>同步同岗位现有员工（{matchingEmployees.length} 位）</span>
+    {(matchingEmployees.length > 0 || syncEmployees) && <label className="switch-row inset-card inset-body"><span>同步同岗位现有员工（{matchingEmployees.length} 位）</span>
       <input type="checkbox" role="switch" checked={syncEmployees} disabled={avatarBusy} onChange={event => {
         setSyncEmployees(event.target.checked);
         setPreview(null); setPreviewError('');

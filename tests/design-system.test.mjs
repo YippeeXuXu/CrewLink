@@ -35,9 +35,9 @@ const stubs = {
   './ui.jsx': `export const toolLabel=name=>name; export const Icon='icon',PageHeader='header',Modal='modal',Form='form',Field='field',Avatar='avatar';export const errorText=e=>e.message;`,
   './CompanionPanel.jsx': `export const CompanionPanel='companion';`,
   './ExchangePanel.jsx': `export default 'exchange';`, './ProfileSpaces.jsx': `export default 'profiles';`,
-  './KnowledgePanel.jsx': `export default 'knowledge';`,
+  './KnowledgePanel.jsx': `export default 'knowledge'; export const SearchDiagnostics='search-diagnostics';`,
   './SettingsPanels.jsx': `export const IntegrationsPanel='integrations',UsagePanel='usage',NetworkPanel='network';`,
-  './ModelSettings.jsx': `export default 'models';`, './McpPanel.jsx': `export default 'mcp';`,
+  './ModelSettings.jsx': `export default 'models'; export const PlatformDetails='platform-details';`, './McpPanel.jsx': `export default 'mcp';`,
   './components/PixelAvatar.jsx': `export const AvatarPicker='avatar-picker',PixelDice='pixel-dice';`,
   './components/Select.jsx': `export const GroupedModelSelect='models-select',CustomSelect='select',MultiSelect='multi-select',ActionMenu='action-menu';`,
   './components/Markdown.jsx': `export default 'markdown';`,
@@ -107,37 +107,43 @@ test('directory picker saves immediately, cancellation does not save, and reset 
   await button(draw(),'恢复默认').props.onClick();assert.deepEqual(writes[1],{defaultWorkDir:''});
 });
 
-test('profile is a separate settings route and general settings retain license and permission disclosure', () => {
+test('profile opens over the selected section and closing restores general settings', () => {
   const data={userProfile:{displayName:'我'},usage:{}};
   const draw=fixture('Settings',{data,preferences:{theme:'light'}});
-  button(draw(),'通用与关于').props.onClick();
+  button(draw(),'通用与更新').props.onClick();
   assert.equal(nodes(draw()).filter(node=>node.type?.name==='ProfileSettings').length,0);
-  const license = find(draw(), node => node.type === 'a' && node.props.href === 'https://www.apache.org/licenses/LICENSE-2.0');
-  assert.match(license.props.children, /Apache-2\.0/);
-  button(draw(),'编辑我的资料').props.onClick();
+  const license = find(draw(), node => node.type === 'a' && node.props.href === 'https://opensource.org/license/mit');
+  assert.match(license.props.children, /MIT/);
+  button(draw(),'个人资料').props.onClick();
   assert.equal(nodes(draw()).filter(node=>node.type?.name==='ProfileSettings').length,1);
-  assert.equal(find(draw(),node=>node.type==='h3').props.children,'个人资料');
-  const icons=nodes(draw()).filter(node=>node.type==='icon').map(node=>node.props.name);
-  for(const name of ['gear','skill','plug','chart'])assert.ok(icons.includes(name));
+  const profile = find(draw(), n => n.type === 'modal' && n.props.title === '个人资料');
+  assert.equal(find(draw(), n => n.type === 'h3').props.children, '通用与更新');
+  profile.props.onClose();
+  assert.equal(nodes(draw()).filter(node=>node.type?.name==='ProfileSettings').length,0);
+  assert.equal(find(draw(), n => n.type === 'h3').props.children, '通用与更新');
 });
 
-test('U-194 · 13 个设置分组连续切换共用同一内容容器，图标各自独立', () => {
-  const draw = fixture('Settings', { data: { userProfile: {}, usage: {} }, preferences: {} });
-  const nav = find(draw(), node => node.type === 'nav');
-  const items = nodes(nav).filter(n => n.type === 'h4' || (n.type === 'button' && !n.props['aria-label']));
-  assert.deepEqual(items.slice(-5).map(textOf), ['模板分享', '高级', '运行与审计', '公司与迁移', '手机伴侣']);
-  const icons = items.filter(n => n.type === 'button').map(n => find(n, child => child.type === 'icon').props.name);
-  assert.equal(icons.length, 12); // Personal profile uses an avatar.
-  assert.equal(new Set(icons).size, icons.length);
-  assert.doesNotMatch(textOf(nav), /外部 IM/);
-  const routes = nodes(nav).filter(n => n.type === 'button');
-  assert.equal(routes.length, 13);
-  for (const item of routes) {
-    item.props.onClick();
+test('U-218 · 两区八个入口一级直达，账号卡独立，选择后不替换导航', () => {
+  const draw = fixture('Settings', { data: { userProfile: {displayName:'我'}, usage: {} }, preferences: {} });
+  const nav = () => find(draw(), n => n.type === 'nav');
+  const routes = () => nodes(nav()).filter(n => n.type === 'button' && n.props.className !== 'profile-card');
+  const labels = ['模型与用量','通用与更新','外部协作','MCP 与工具权限','运行与操作记录','公司与迁移','手机伴侣','网络与更新源'];
+  assert.equal(button(nav(), '个人资料').props['aria-haspopup'], 'dialog');
+  assert.match(textOf(nav()), /外部协作高级MCP 与工具权限/);
+  assert.equal(new Set(nodes(nav()).filter(n=>n.type==='icon').map(n=>n.props.name)).size, 9);
+  for (const label of labels) {
+    assert.deepEqual(routes().map(textOf), labels);
+    button(nav(), label).props.onClick();
     const panes = nodes(draw()).filter(n => n.props?.className?.split(' ').includes('settings-pane'));
     assert.equal(panes.length, 1);
     assert.equal('data-form' in panes[0].props, false);
-    assert.equal(textOf(find(panes[0], n => n.type === 'h3')), item.props['aria-label'] ? '个人资料' : textOf(item));
+    const parts = nodes(panes[0]).map(n => n.type?.name || n.type);
+    for (const part of ['HelperModels','search-diagnostics','platform-details']) assert.equal(parts.includes(part), label === '运行与操作记录');
+    assert.equal(parts.includes('DeviceDiagnostics'), label === '网络与更新源');
+    assert.equal(nodes(panes[0]).some(n=>n.props?.recovery), label === '运行与操作记录');
+    assert.equal(textOf(find(panes[0], n => n.type === 'h3')), label);
+    assert.ok(nodes(panes[0]).some(n => typeof n.type === 'function' || ['models','mcp','profiles','companion','network'].includes(n.type)), label);
+    assert.deepEqual(routes().filter(n=>n.props['aria-current']==='page').map(textOf),[label]);
   }
 });
 
@@ -177,10 +183,10 @@ test('U-198 · 技能筛选计数、导入归类与来源角标在紧凑网格�
   assert.equal(cards().length,1);
   assert.equal(button(draw(),'自定义').props.children[1].props.children,1);
   filter('本机同步');
-  const grid = find(draw(), node => node.props?.className?.split(' ').includes('settings-card-grid'));
+  const grid = find(draw(), node => node.props?.className?.split(' ').includes('catalog-grid'));
   assert.equal(find(grid, node => node.type?.name === 'SkillCard').props.skill.id,'a');
   const filtered = fixture('SkillCard',cards()[0])();
-  assert.match(textOf(filtered),/计划.*本机同步/);
+  assert.match(textOf(filtered),/计划.*本机同步.*这样吩咐它.*计划/);
   assert.equal(find(filtered, node => node.props?.role === 'switch').props.checked,false);
 });
 
@@ -255,9 +261,9 @@ test('synced skills have read-only content while custom skill drafts stay isolat
 test('message menu quotes the right-clicked row and keeps process, export and forwarding available', () => {
   for (const mine of [true, false]) {
     const message = { messageId: 'source', text: '正文', role: mine ? 'user' : 'assistant', thinking: mine ? '' : '过程记录' };
-    let selected, sources, quoted, prevented = false;
+    let selected, sources, quoted, forwarded, prevented = false;
     const props = { message, data: { employees: [] }, onSelect: id => { selected = id; },
-      onQuote: source => { quoted = source; },
+      onQuote: source => { quoted = source; }, onForward: id => { forwarded = id; },
       onDiscuss: items => { sources = items; }, onEdit: mine ? () => {} : undefined,
       onRetry: mine ? undefined : () => {}, onPin() {}, pinned: mine };
     const draw = fixture('Message', props);
@@ -276,12 +282,14 @@ test('message menu quotes the right-clicked row and keeps process, export and fo
     const menu = open();
     assert.ok(prevented);
     assert.deepEqual(nodes(menu).filter(n => n.props.role === 'menuitem').map(textOf), [
-      '复制', '引用', '复制富文本', '导出为 Word', '导出为 PDF', '单独讨论', '多选消息',
+      '复制', '引用', '转发', '复制富文本', '导出为 Word', '导出为 PDF', '单独讨论', '多选消息',
       ...(mine ? ['编辑重发', '取消置顶'] : ['重试', '换模型重试', '置顶消息']),
     ]);
     button(menu, '引用').props.onClick();
     assert.equal(quoted, message);
     assert.equal(find(draw(), node => node.props.groups), undefined);
+    button(open(), '转发').props.onClick();
+    assert.equal(forwarded, 'source');
     button(open(), '单独讨论').props.onClick();
     assert.equal(sources[0], message);
     button(open(), '多选消息').props.onClick();

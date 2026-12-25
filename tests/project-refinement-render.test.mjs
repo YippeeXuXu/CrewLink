@@ -4,6 +4,11 @@ import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WorkspaceStore } from '../packages/runtime/workspace-store.mjs';
 
 const project = { id: 'p', name: '设计项目', status: 'active', localDir: '/private/tmp/crewlink-test', members: [], grants: {} };
 async function fixture() {
@@ -50,27 +55,50 @@ test('嵌套弹窗只关闭最上层，子层忙碌时 Escape 不绕过关闭检
   assert.deepEqual(closed, ['编辑任务']);
 });
 
-test('U-187 · 项目设置显示已生效员工或未生效原因，员工档位不能突破项目上限',async()=>{
-  const f=await fixture();
-  const employees=[{id:'checker',name:'核对专员',status:'active',reviewer:'auto_review'}];
-  const show=(patch,reviewerModelId='reviewer')=>f.render(f.ProjectSettings,{employees,reviewerModelId,
-    project:{...project,members:[{principalId:'local:checker'}],...patch}});
-  assert.match(show({}),/已生效 · 核对专员/);
-  assert.match(show({allowAutoReview:false}),/未生效 · 本项目已禁用/);
-  assert.match(show({sandboxLimit:'read_only'}),/未生效 · 项目仅允许只读/);
-  assert.match(show({},null),/模型代审未生效 · 未配置可用模型/);
-  assert.match(show({members:[]}),/暂无员工启用/);
-  assert.match(show({joinedLinkId:'partner'}),/未生效 · 包含外部伙伴/);
+test('项目设置读取旧 SQLite 背景，改名和编辑约定后不丢原文、不放宽权限', async t => {
+  const f = await fixture(), owner = { kind:'local-owner', callerId:'owner' };
+  const dir = mkdtempSync(join(tmpdir(),'crewlink-notes-'));
+  const filename = join(dir,'workspace.sqlite');
+  const store = new WorkspaceStore(filename);
+  t.after(() => { store.close(); rmSync(dir,{recursive:true,force:true}); });
+  store.initialize(owner);
+  store.createProject({ id:'p', name:'设计项目', goal:'按时交付', sandboxLimit:'read_only', allowAutoReview:false, coordinationMode:'off' }, owner);
+  const db = new DatabaseSync(filename);
+  try {
+    db.prepare("UPDATE projects SET data=json_set(data,'$.background',?) WHERE id='p'").run('旧背景\n不覆盖初稿');
+  } finally { db.close(); }
+  const draw = () => f.mount(f.ProjectSettings, { project:store.getProject('p'), onClose() {},
+    mutate: (channel,{projectId,patch}) => {
+      assert.equal(channel,'project:update');
+      return store.updateProject(projectId,patch,owner);
+    } })();
+  const notes = () => find(draw(),node=>node.type==='textarea').props.defaultValue;
+  const save = value => find(draw(),node=>node.props?.submit).props.submit(new Map([['name','新版设计'],['notes',value]]));
+  const original = '按时交付\n\n旧背景\n不覆盖初稿';
+  assert.equal(notes(),original);
+  await save(original);
+  assert.equal(store.getProject('p').description,'旧背景\n不覆盖初稿');
+  await save(original+'，先复核');
+  assert.equal(notes(),original+'，先复核');
+  const saved = store.getProject('p');
+  assert.equal(saved.name,'新版设计');
+  assert.equal(saved.sandboxLimit,'read_only');
+  assert.equal(saved.allowAutoReview,false);
+  assert.equal(saved.coordinationMode,'off');
+  await save('');
+  assert.equal(notes(),'');
 });
 
 test('Project file panel offers native import and folder opening, and refreshes only project history after importing', async () => {
   const mutations = [];
-  const f = await fixture(), props = { project, employees: [], mutate: async (...args) => { mutations.push(args); } };
+  const f = await fixture(), props = { project, initialTab:'群文件', employees: [], mutate: async (...args) => { mutations.push(args); } };
   const html = f.render(f.Workbench, props);
   assert.match(html, /已交付文件历史/); assert.match(html, /在访达中打开/); assert.match(html, /导入资料/); assert.match(html, /打开本机目录/);
   assert.doesNotMatch(html, /新建交付文档|创建文档|<select/);
   const draw = f.mount(f.Workbench, props);
   const folder = tree => find(tree, node => node.props?.['aria-label'] === '打开本机目录');
+  assert.equal(html.match(/class="file-tree inset-card inset-rows"/g)?.length, 2);
+  assert.match(html, /聊天附件<\/h3><div class="file-tree inset-card inset-rows".*已交付文件历史.*<div class="file-tree inset-card inset-rows"><button class="project-folder-row"/s);
   assert.match(html, /本机文件夹 · crewlink-test/);
   assert.equal(folder(draw()).props.title, project.localDir);
   await folder(draw()).props.onClick();
@@ -86,18 +114,18 @@ test('Project file panel offers native import and folder opening, and refreshes 
   assert.equal(find(draw(), node => node.props?.className === 'file-chevron'), undefined);
 });
 
-test('U-176 · 项目规则两栏没有空位，长目标与背景保留换行和末行，保存操作在滚动区外', async () => {
+test('项目设置只保留四组，合并目标和背景，保存操作在滚动区外', async () => {
   const f = await fixture();
   const text = '第一行\n第二行\n第三行\n第四行\n最后一行';
   const props = {project:{ ...project, goal:text, description:text + '背景' }};
-  const tree = f.mount(f.ProjectSettings, props)();
-  const fields = find(tree, node => node.props?.className === 'form-grid').props.children;
-  assert.deepEqual(Array.from(fields, field => field.props.label), ['收口模式','本方员工权限上限']);
   const html = f.render(f.ProjectSettings, props);
   assert.match(html, /<div class="modal-body"><fieldset[^>]*class="modal-fieldset">/);
   assert.match(html, /<\/fieldset><\/div><div class="form-footer modal-foot/);
   const inputs = [...html.matchAll(/<textarea[^>]*rows="(\d+)"[^>]*>([^<]*)<\/textarea>/g)];
-  assert.deepEqual(inputs.map(match=>match[2]), [text, text + '背景']);
+  assert.deepEqual(inputs.map(match=>match[2]), [text + '\n\n' + text + '背景']);
+  assert.equal(html.match(/<section class="settings-group">/g)?.length,4);
+  assert.match(html,/群名称.*群说明与工作约定.*项目文件夹.*安全与管理.*禁止外部下载.*解散群聊/s);
+  assert.doesNotMatch(html,/项目长期目标|项目背景|收口模式|权限上限|智能把关|role="combobox"/);
   assert.ok(inputs.every(match=>Number(match[1]) >= 4));
 });
 
@@ -106,19 +134,17 @@ test('Project settings choose a local directory and require a second action befo
   const props = { project, mutate: async (...args) => mutations.push(args), onClose: () => closed++ };
   const html = f.render(f.ProjectSettings, props);
   assert.match(html, /项目设置/);
-  assert.match(html, /class="project-settings-identity"/);
-  assert.match(html, /class="project-settings-group"/);
-  for (const label of ['本机项目目录','收口模式','本方员工权限上限','下载授权','解散群聊']) {
+  for (const label of ['项目文件夹','下载授权','解散群聊']) {
     assert.match(html, new RegExp('aria-label="' + label + '说明"[^>]*aria-expanded="false".*?role="tooltip" popover="manual"'));
   }
   assert.doesNotMatch(html, /class="info-tooltip"|<p>退出群聊列表/);
-  assert.match(html, /class="project-danger-card".*ui-btn--danger/); assert.match(html, /本机文件完整保留/);
+  assert.match(html, /class="secondary-button danger-text"[^>]*>解散</); assert.match(html, /本机文件完整保留/);
   assert.doesNotMatch(html, /归档|class="modal[^\"]*drawer/);
   const draw = f.mount(f.ProjectSettings, props);
-  await button(draw(), '选择').props.onClick();
-  const directory = find(draw(), node => node.props?.name === 'localDir');
-  assert.equal(directory.props.value, '/private/tmp/picked');
-  button(draw(), '解散群聊').props.onClick();
+  await button(draw(), '更改').props.onClick();
+  const directory = find(draw(), node => node.props?.className === 'directory-value');
+  assert.equal(directory.props.title, '/private/tmp/picked');
+  button(draw(), '解散').props.onClick();
   assert.equal(mutations.length, 0);
   assert.ok(find(draw(), node => node.props?.['aria-label'] === '确认解散群聊'));
   await button(draw(), '确认解散').props.onClick();
@@ -129,7 +155,7 @@ test('Project invitation uses the current project and copies the generated code'
   const f = await fixture(), mutations = [], inviteCode = 'crewlink://v1/test';
   const props = { project, mutate: async (...args) => { mutations.push(args); return { inviteCode }; } };
   const html = f.render(f.ProjectInvitation, props);
-  assert.match(html, /<details/); assert.match(html, /邀请伙伴加入/); assert.match(html, /生成并复制联结码/);
+  assert.match(html, /<details/); assert.match(html, /邀请外部同事/); assert.match(html, /生成并复制邀请码/);
   const draw = f.mount(f.ProjectInvitation, props);
   await find(draw(), node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   assert.equal(mutations[0][0], 'link:createInvite');
@@ -138,9 +164,9 @@ test('Project invitation uses the current project and copies the generated code'
   assert.deepEqual(f.copied, [inviteCode]);
   assert.ok(find(draw(), node => node.props?.role === 'status' && node.props.children === '已生成并复制'));
   assert.equal(find(draw(), node => node.type === 'textarea'), undefined);
-  button(draw(), '查看联结码').props.onClick();
+  button(draw(), '查看邀请码').props.onClick();
   assert.equal(find(draw(), node => node.type === 'textarea').props.value, inviteCode);
-  assert.equal(mutations[0][1].accessLevel, 'read_only');
+  assert.equal(mutations[0][1].accessLevel, 'coordinate');
   assert.equal(mutations[0][1].historyScope, 'none');
   const history = find(draw(), node => node.type?.name === 'HistoryScopeSelect');
   const control = history.type(history.props).props.children;
@@ -157,15 +183,15 @@ test('Project invitation uses the current project and copies the generated code'
 test('Connections only joins and manages links; outgoing permission, copy and revoke controls remain', async () => {
   const f = await fixture(), data = { ...f.preview, outgoingLinks: [{ id: 'link', kind: 'project_group', label: '设计项目', status: 'active', fileGrant: 'read_only', allowExternalDownload: false, joinedPeersJson: [] }] };
   const html = f.render(f.Connections, { data, mutate: async () => {}, openRoom: () => {} });
-  for (const label of ['加入联结', '已加入的联结', '已邀请加入的联结', '搜索联结', '复制联结码']) assert.ok(html.includes(label), label);
+  for (const label of ['接受邀请', '已加入的协作', '已发出的邀请', '搜索协作', '复制邀请码']) assert.ok(html.includes(label), label);
   assert.doesNotMatch(html, /文件权限|撤销邀请/);
   const draw = f.mount(f.Connections, { data, mutate: async () => {}, openRoom() {} });
   find(draw(), node => node.props?.className === 'connection-row-main').props.onClick();
   assert.ok(find(draw(), node => node.props?.label === '协作权限'));
   assert.ok(find(draw(), node => node.type?.name === 'HistoryScopeSelect'));
-  assert.equal(find(draw(), node => node.props?.['aria-label'] === '允许外部伙伴下载文件副本'), undefined);
+  assert.equal(find(draw(), node => node.props?.['aria-label'] === '禁止外部下载'), undefined);
   assert.ok(button(draw(), '撤销邀请'));
-  find(draw(), node => node.props?.['aria-label'] === '搜索联结').props.onChange({ target: { value:'不匹配' } });
+  find(draw(), node => node.props?.['aria-label'] === '搜索协作').props.onChange({ target: { value:'不匹配' } });
   assert.equal(find(draw(), node => node.props?.className === 'connection-row-main'), undefined);
   assert.doesNotMatch(html, /发起联结|联结类型|目标项目|让伙伴和资料|<select/);
 });
@@ -175,7 +201,7 @@ test('Joining a project invitation retains selected employees and opens the join
   const f = await fixture(), mutations = [], rooms = [];
   const code = 'crewlink://v1/' + Buffer.from(JSON.stringify({ id: 'invite', kind: 'project_group', nodeId: 'a'.repeat(64), secret: 'b'.repeat(64), label: 'Design', hostLabel: 'Partner', fileGrant: 'read_only', allowExternalDownload: false })).toString('base64url');
   const draw = f.mount(f.Connections, { data: f.preview, mutate: async (...args) => { mutations.push(args); return { kind: 'project_group', roomId: 'joined' }; }, openRoom: room => rooms.push(room) });
-  find(draw(), node => node.props?.['aria-label'] === '联结码').props.onChange({ target: { value: code } });
+  find(draw(), node => node.props?.['aria-label'] === '邀请码').props.onChange({ target: { value: code } });
   const joinForm = find(draw(), node => node.type === 'form');
   assert.equal(joinForm.props.noValidate, true); await joinForm.props.onSubmit({ preventDefault() {} });
   assert.deepEqual(structuredClone(f.calls), [['link:previewInvite', { inviteCode:code }]]);
@@ -206,57 +232,62 @@ test('Coordinator replacement preserves the initiator and immediately demotes th
 test('Download switch responds before persistence and rolls back when saving fails', async () => {
   const f = await fixture(), mutations = []; let rejectSave;
   const members = f.render(f.Workbench, { project: { ...project, members:[{principalId:'local:steward', role:'member'}] }, employees:f.preview.employees, initialTab:'成员与联结' });
-  assert.match(members, /默认管家.*公司总管.*执行人.*外部下载已关闭/);
+  assert.match(members, /默认管家.*公司总管.*执行人/);
   assert.doesNotMatch(members, /管家成员|project-limit|可在项目设置中调整/);
-  assert.doesNotMatch(members, /允许外部伙伴下载文件副本/);
+  assert.doesNotMatch(members, /禁止外部下载|外部下载已/);
+  assert.match(members, /群成员.*群文件.*群设置/);
+  const group = f.mount(f.Workbench, { project, employees:[], initialTab:'群设置', mutate: async (...args) => mutations.push(args) });
+  await find(group(), node => node.props?.['aria-label'] === '禁止外部下载').props.onChange({ target:{checked:true} });
+  assert.deepEqual(structuredClone(mutations.pop()),['project:setExternalDownload',{projectId:project.id,allowExternalDownload:false}]);
   const draw = f.mount(f.ProjectSettings, { project: { ...project, allowExternalDownload: false }, employees: [], mutate: (...args) => { mutations.push(args); return new Promise((_, reject) => { rejectSave = reject; }); } });
-  const control = () => find(draw(), node => node.props?.['aria-label'] === '允许外部伙伴下载文件副本');
-  control().props.onChange({ target: { checked: true } });
-  assert.equal(control().props.checked, false); assert.equal(mutations.length, 0);
+  const control = () => find(draw(), node => node.props?.['aria-label'] === '禁止外部下载');
+  control().props.onChange({ target: { checked: false } });
+  assert.equal(control().props.checked, true); assert.equal(mutations.length, 0);
   button(draw(), '取消').props.onClick(); assert.equal(mutations.length, 0);
-  control().props.onChange({ target: { checked: true } });
+  control().props.onChange({ target: { checked: false } });
   const pending = button(draw(), '允许下载').props.onClick();
-  assert.equal(control().props.checked, true); assert.equal(control().props.disabled, true);
+  assert.equal(control().props.checked, false); assert.equal(control().props.disabled, true);
   assert.equal(mutations[0][0], 'project:setExternalDownload'); assert.equal(mutations[0][1].allowExternalDownload, true);
   rejectSave(new Error('failed')); await pending;
-  assert.equal(control().props.checked, false); assert.equal(control().props.disabled, false);
+  assert.equal(control().props.checked, true); assert.equal(control().props.disabled, false);
   assert.ok(find(draw(), node => node.props?.role === 'alert' && node.props.children));
 });
 
-test('External permission selectors submit one role and show legacy restrictions', async () => {
+test('External permission selectors accept legacy roles and default new invitations to collaboration', async () => {
   const f = await fixture(), mutations = [], principalId = 'human:external';
   const p = { ...project, members: [{ principalId, role: 'member' }], grants: { [principalId]: { accessLevel: 'chat_only', fileGrant: 'read_only' } } };
   const draw = f.mount(f.Workbench, { project: p, employees: [], mutate: async (...args) => mutations.push(args) });
-  button(draw(), '成员与伙伴联结').props.onClick();
+  button(draw(), '群设置').props.onClick();
   const selector = find(draw(), node => node.props?.label === '外部伙伴的协作权限');
-  assert.deepEqual(Array.from(selector.props.options, option => option.label), ['只读', '可读可发言', '可读可发言、可安排']);
-  assert.match(selector.props.placeholder, /旧授权.*文件只读/);
+  assert.deepEqual(Array.from(selector.props.options, option => option.label), ['协同成员', '只读观察者']);
+  assert.equal(selector.props.value, 'coordinate');
   assert.equal(mutations.length, 0);
-  await selector.props.onChange('coordinate');
+  await selector.props.onChange('read_only');
   assert.equal(mutations[0][0], 'project:setExternalPolicy'); assert.equal(mutations[0][1].principalId, principalId);
-  assert.equal(mutations[0][1].accessLevel, 'coordinate'); assert.equal('fileGrant' in mutations[0][1], false);
+  assert.equal(mutations[0][1].accessLevel, 'read_only'); assert.equal('fileGrant' in mutations[0][1], false);
+  const custom = f.mount(f.ProjectInvitation, { project, inviteDefaults:{accessLevel:'read_only',historyScope:'recent_30'} });
+  assert.equal(find(custom(), n => n.props?.options?.some(o => o.value === 'read_only')).props.value, 'read_only');
+  assert.equal(find(custom(), n => n.type?.name === 'HistoryScopeSelect').props.value, 'recent_30');
   const invite = f.mount(f.ProjectInvitation, { project });
-  find(invite(), n => n.props?.options?.some(o => o.value === 'coordinate')).props.onChange('coordinate');
   assert.equal(find(invite(), n => n.props?.options?.some(o => o.value === 'read_only')).props.value, 'coordinate');
 });
 
-test('Project settings offers only employee ceilings and can disable automatic review', async () => {
+test('编辑合并说明兼容两段长文本，更换文件夹只提交用户修改的资料', async () => {
   const f = await fixture(), mutations = [];
-  const draw = f.mount(f.ProjectSettings, { project, mutate: async (...args) => mutations.push(args), onClose() {} });
-  const select = find(draw(), node => node.props?.options?.some(option => option.value === 'inherit'));
-  assert.deepEqual(Array.from(select.props.options, option => option.value), ['inherit', 'read_only', 'workspace_write']);
-  const coordination = find(draw(), node => node.props?.options?.some(option => option.value === 'direct'));
-  assert.deepEqual(Array.from(coordination.props.options, option => option.label), ['仅交付人直交', '协调员自动汇总', '关闭']);
-  coordination.props.onChange('direct');
-  select.props.onChange('workspace_write');
-  find(draw(), node => node.props?.role === 'switch').props.onChange({ target: { checked: false } });
-  await find(draw(), node => typeof node.props?.submit === 'function').props.submit(new Map([['name', project.name], ['goal', '长期目标'], ['description', '']]));
-  assert.equal('maxHops' in mutations[0][1].patch, false);
-  assert.equal(mutations[0][1].patch.coordinationMode, 'direct');
-  assert.equal(mutations[0][1].patch.goal, '长期目标');
-  assert.equal(mutations[0][1].patch.description, '');
-  assert.equal(mutations[0][1].patch.sandboxLimit, 'workspace_write');
-  assert.equal(mutations[0][1].patch.allowAutoReview, false);
+  const goal = '甲'.repeat(50000), background = '乙'.repeat(30000);
+  const draw = f.mount(f.ProjectSettings, { project:{...project,goal,background},
+    mutate: async (...args) => mutations.push(structuredClone(args)), onClose() {} });
+  const original = find(draw(), node => node.type === 'textarea').props.defaultValue;
+  assert.equal(original, goal + '\n\n' + background);
+  await button(draw(),'更改').props.onClick();
+  const submit = notes => find(draw(), node => node.props?.submit).props.submit(new Map([['name',project.name],['notes',notes]]));
+  await submit(original);
+  assert.deepEqual(mutations[0][1].patch, {name:project.name,localDir:'/private/tmp/picked'});
+  await submit(original+'末行');
+  assert.deepEqual(mutations[1][1].patch, {name:project.name,localDir:'/private/tmp/picked',goal,description:background+'末行'});
+  await submit('长'.repeat(64001));
+  assert.equal(mutations.length,2);
+  assert.match(find(draw(),n=>n.props?.role==='alert').props.children,/说明过长/);
 });
 
 test('Group rows expose actual jobs, open profiles and reassign the coordinator while joined projects stay read-only', async () => {
@@ -270,7 +301,7 @@ test('Group rows expose actual jobs, open profiles and reassign the coordinator 
     openPerson:id=>opened.push(id), mutate:async (...args)=>{ mutations.push(args); } };
   const html = f.render(f.Workbench, props);
   assert.match(html, /方华.*项目发起人.*小杨.*采购主管.*协调员.*可欣.*供应链专员.*执行人/);
-  assert.doesNotMatch(html.split('class="project-member-list"')[1].split('</section>')[0], /项目限制|只读|本人确认|移出项目|移除可欣/);
+  assert.doesNotMatch(html.split('class="project-member-list inset-card inset-rows"')[1].split('</section>')[0], /项目限制|只读|本人确认|移出项目|移除可欣/);
   const draw = f.mount(f.Workbench, props);
   const control = (label, render=draw) => find(render(), n => n.props?.['aria-label'] === label);
   control('查看可欣的资料').props.onClick();
@@ -297,7 +328,7 @@ test('member removal restores the original employee role through undo and provid
     current = { ...current, members: channel === 'project:removeMember' ? [] : [{ principalId: `local:${payload.employeeId}`, role: payload.role }] };
     return current;
   } });
-  button(draw(), '成员与伙伴联结').props.onClick();
+  button(draw(), '群成员').props.onClick();
   const row = find(draw(), node => node.props?.className === 'member-row project-member-row');
   assert.equal(find(row, node => node.props?.className === 'project-role').props['aria-label'], 'Claire的项目角色，协调员');
   row.props.onContextMenu({ preventDefault() {}, currentTarget: { querySelector: () => null } });
@@ -318,10 +349,10 @@ test('outgoing invitation edits one role and keeps download under project settin
   const draw = f.mount(f.Connections, { data, mutate: async (...args) => mutations.push(args) });
   find(draw(), node => node.props?.className === 'connection-row-main').props.onClick();
   assert.ok(find(draw(), node => node.type?.name === 'HistoryScopeSelect'));
-  assert.equal(find(draw(), node => node.props?.['aria-label'] === '允许外部伙伴下载文件副本'), undefined);
+  assert.equal(find(draw(), node => node.props?.['aria-label'] === '禁止外部下载'), undefined);
   const access = find(draw(), node => node.props?.options?.some(option => option.value === 'coordinate'));
-  await access.props.onChange('participate');
-  assert.deepEqual(structuredClone(mutations), [['link:updateInviteGrant', { linkId: 'link', accessLevel: 'participate' }]]);
+  await access.props.onChange('coordinate');
+  assert.deepEqual(structuredClone(mutations), [['link:updateInviteGrant', { linkId: 'link', accessLevel: 'coordinate' }]]);
   const history = find(draw(), node => node.type?.name === 'HistoryScopeSelect');
   assert.equal(history.props.value, 'none');
   await history.props.onChange('recent_30');

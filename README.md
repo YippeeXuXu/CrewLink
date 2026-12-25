@@ -13,8 +13,8 @@
 </p>
 
 <p align="center">
-  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="Source version v1.0.2"></a>
-  <a href="LICENSE"><img src="docs/assets/readme/license.svg" alt="Apache-2.0"></a>
+  <a href="package.json"><img src="docs/assets/readme/version.svg" alt="Source version v1.1.0"></a>
+  <a href="LICENSE"><img src="docs/assets/readme/license.svg" alt="MIT"></a>
   <a href="#quick-start"><img src="docs/assets/readme/platforms.svg" alt="macOS and Windows"></a>
   <a href="docs/PRD.md"><img src="docs/assets/readme/local.svg" alt="Local-First"></a>
   <a href="https://x.com/Yippee_XuXu"><img src="docs/assets/readme/x.svg" alt="@Yippee_XuXu on X"></a>
@@ -56,7 +56,7 @@ Each person and organization keeps its own working data, memories and model cred
 
 If you’re introducing AI to a team or leading a forward-deployed engineering (FDE) engagement, three questions tend to matter more than the length of the feature list.
 
-1. **Can we inspect it and build on it commercially?** The full source and the documents that govern development are open under [Apache-2.0](LICENSE). Audit the implementation, fork it for your team or use it as a foundation for collaboration between AI coding agents.
+1. **Can we inspect it and build on it commercially?** The full source and the documents that govern development are open under [MIT](LICENSE). Audit the implementation, fork it for your team or use it as a foundation for collaboration between AI coding agents.
 2. **Who controls access?** Teammate profiles, conversations, memories, usage records and file indexes stay on your machine. The main process encrypts model credentials using the operating system’s secure storage. Projects can only narrow permissions. Outside partners need an explicit grant for each project and never inherit internal approvals.
 3. **Can we make it fit the work?** Bring your own model subscriptions. Define roles, instructions, skills and ground rules for collaboration without committing to a single cloud provider or a fixed workflow.
 
@@ -79,9 +79,9 @@ If you’re introducing AI to a team or leading a forward-deployed engineering (
 
 Start with the built-in **steward**, an AI assistant you can talk to privately. You can leave the team site and the underlying architecture for later.
 
-1. **Connect your model.** In Settings → Models & Engines (设置 → 模型与引擎), add your provider and credentials, then choose a default model. You can set a different model and reasoning effort for each role.
+1. **Connect your model.** In Settings → Models & Usage (设置 → 模型与用量), add your provider and credentials, then choose a default model. You can set a different model and reasoning effort for each role.
 2. **Message the steward.** Describe the job as you would to a colleague. The steward can do it, route it to one teammate or put together a project group for you.
-3. **Keep what works.** Choose from [50 role templates across 12 categories](packages/company-core/builtin-templates.js), including engineering, product, operations, legal, finance and personal assistance. [Share packs](docs/M4-EXCHANGE.md) let you export, review and import roles and skills, so you can pass useful practices on to the community.
+3. **Keep what works.** Choose from [16 office role templates across 5 categories](packages/company-core/builtin-templates.js), covering project coordination and review, writing and presentations, data and spreadsheets, business support, and technology and automation. [Share packs](docs/M4-EXCHANGE.md) let you export, review and import roles and skills, so you can pass useful practices on to the community.
 
 > **Try this as a first message**
 >
@@ -89,18 +89,18 @@ Start with the built-in **steward**, an AI assistant you can talk to privately. 
 
 <p align="center">
   <img src="docs/assets/readme/shot-templates.png" width="100%" alt="The New Teammate dialog shows role templates matching a search for acceptance testing."><br>
-  <em>Choose from 50 role templates across 12 categories to create an AI teammate.</em>
+  <em>Choose from 16 office role templates across 5 categories to create an AI teammate.</em>
 </p>
 
 ## 4. Features and limits
 
-These capabilities are implemented in the [v1.0.2 source](package.json). Check the release notes for the version and components included in a particular download.
+These capabilities are implemented in the [v1.1.0 source](package.json). Check the release notes for the version and components included in a particular download.
 
 ### Partners and devices
 
 Invite outside partners and their AI teammates into individual projects. Each party runs its own agents on its own computers.
 
-- [Direct project connections](docs/M3-PARTNERS.md) sync authorized public text across devices. Messages with attachments stay local.
+- [Direct project connections](docs/M3-PARTNERS.md) sync public group messages, images and documents across devices. Group owners can disable external downloads.
 - A [self-hosted team site](server/README.md) can store approved attachments and accept form submissions. It doesn’t proxy model calls or collect members’ personal model credentials.
 - The [web companion](docs/M4-COMPANION.md) can be deployed and paired separately. Local work requires no team site.
 
@@ -136,7 +136,7 @@ Automatic memory extracts new information from internal conversations and organi
 
 ### Skills and templates
 
-CrewLink ships with **26 skills** (2 for administration and 24 for business tasks) and **50 role templates**. Use share packs to import and export roles and business skills. Agents can read instructions on demand with `read_skill`. In internal chats, select an enabled skill explicitly with `[skill:ID]`.
+CrewLink ships with **26 skills** (2 for administration and 24 for business tasks) and **16 office role templates**. Use share packs to import and export roles and business skills. Agents can read instructions on demand with `read_skill`. In internal chats, select an enabled skill explicitly with `[skill:ID]`.
 
 **Loading a skill supplies instructions without granting extra tool permissions.** Newly imported skills start disabled.
 
@@ -223,4 +223,4 @@ I wrote it for four frustrations you might recognize.
 
 ---
 
-**[Apache-2.0](LICENSE)** · [NOTICE](NOTICE) · [Third-party notices](skills/THIRD-PARTY-NOTICES.txt)
+**[MIT](LICENSE)** · [NOTICE](NOTICE) · [Third-party notices](skills/THIRD-PARTY-NOTICES.txt)

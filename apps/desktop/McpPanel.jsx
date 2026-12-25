@@ -41,7 +41,7 @@ export function McpCard({ entry, connection, refresh }) {
   const test = connection?.enabled && isDesktop
     ? <button type="button" className="secondary-button" onClick={discover} disabled={busy}>测试连接并查看工具</button> : null;
   return <article className="mcp-card">
-    <div className="mcp-summary"><McpIcon id={entry.id} />
+    <div className="mcp-summary setting-row"><McpIcon id={entry.id} />
       <div className="mcp-copy"><h4>{entry.title}</h4>
         {local && <InfoTip label={entry.title + '本机程序说明'} text="查看目录和调用工具会启动导入的本机程序。请仅启用可信配置。" />}
       </div>
@@ -71,14 +71,18 @@ export default function McpPanel({ data, refresh, onOpenGrants }) {
   const entries = [...data.mcpCatalog, ...connections.filter(item => !data.mcpCatalog.some(entry => entry.id === item.id)).map(item => ({ ...item, summary: '从 JSON 或 URL 导入的 MCP 配置', fields: [] }))].filter(entry => `${entry.title} ${entry.summary}`.toLowerCase().includes(search.trim().toLowerCase()));
   const once = grants.filter(g => g.scope === 'approve_once');
   const persistent = grants.filter(g => g.scope === 'approve_project');
-  return <div className="stack mcp-panel">
+  return <div className="general-settings mcp-panel">
+    <section className="settings-group"><h4>工具与授权</h4><div className="settings-card">
     <SettingsMetrics items={[
       ['已配置工具', connections.length], ['已启用', connections.filter(c => c.enabled).length],
       ['持续授权', persistent.length, persistent.length > 0 && <button className="text-button" onClick={onOpenGrants}>管理授权</button>],
     ]} />
     {once.length > 0 && <details className="settings-disclosure"><summary><strong>单次授权 · {once.length}</strong></summary>{once.map(grant => <div className="grant-detail row spread" key={grant.id}><div className="grant-copy"><strong>{toolLabel(grant.operation)}</strong><small>{data.projects.find(p => p.id === grant.projectId)?.name ?? '项目'}</small><small className="break">{grant.resource === '*' ? '项目内资料' : grant.resource}</small></div><button className="danger-text" disabled={busyGrant === grant.id} onClick={async () => { setBusyGrant(grant.id); try { await invoke('approval:revokeGrant', { grantId: grant.id }); setGrants(await invoke('approval:listGrants')); await refresh(); } catch (error) { setStatus(errorText(error)); } finally { setBusyGrant(null); } }}>撤销</button></div>)}</details>}
-    <div className="skills-toolbar">{isDesktop && <InfoTip label="支持的操作" text="本方在职员工共用已启用的服务，外部伙伴不可用。凭据在本机加密保存。调用前核对服务目录，写入或外发须本人确认。" />}<div className="skill-search"><Icon name="search" size={16} /><input type="search" aria-label="搜索 MCP" placeholder="搜索工具" value={search} onChange={e => setSearch(e.target.value)} /></div><button className="secondary-button" aria-expanded={importing} onClick={() => setImporting(!importing)}>导入配置</button></div>
+    </div></section>
+    <section className="settings-group"><h4>MCP 服务</h4><div className="settings-card">
+    <div className="skills-toolbar setting-row">{isDesktop && <InfoTip label="支持的操作" text="本方在职员工共用已启用的服务，外部伙伴不可用。凭据在本机加密保存。调用前核对服务目录，写入或外发须本人确认。" />}<div className="skill-search"><Icon name="search" size={16} /><input type="search" aria-label="搜索 MCP" placeholder="搜索工具" value={search} onChange={e => setSearch(e.target.value)} /></div><button className="secondary-button" aria-expanded={importing} onClick={() => setImporting(!importing)}>导入配置</button></div>
     {importing && <Form label="导入配置" onCancel={() => setImporting(false)} submit={async () => { await invoke('mcp:import', { raw }); setRaw(''); await refresh(); setImporting(false); setStatus('已导入并保持停用，核对来源后可启用。'); }}><Field label="MCP 配置（JSON）或服务网址链接（URL）"><textarea rows={5} required maxLength={16000} value={raw} onChange={e => setRaw(e.target.value)} placeholder={'粘贴 MCP 服务 URL 或包含 mcpServers 的 JSON'} /></Field><input ref={file} hidden type="file" accept=".json,application/json" onChange={async e => { const selected = e.target.files?.[0]; e.target.value = ''; if (!selected) return; if (selected.size > 16000) { setStatus('请选择 16 KB 以内的配置文件。'); return; } setRaw(await selected.text()); }} /><button className="secondary-button" type="button" onClick={() => file.current.click()}>选择 JSON 文件</button></Form>}
     {entries.map(entry => <McpCard key={entry.id} entry={entry} connection={connections.find(item => item.id === entry.id)} refresh={refresh} />)}{!entries.length && <p className="grant-empty">没有找到匹配的工具</p>}<p className="status-message" role="status">{status}</p>
+    </div></section>
   </div>;
 }

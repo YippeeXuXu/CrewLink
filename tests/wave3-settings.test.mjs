@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { searchSettings, highlightSetting } from '../apps/desktop/settings-search.js';
+import { searchSettings, highlightSetting, rankedMatches, officeSections } from '../apps/desktop/settings-search.js';
 import { usageCalendar } from '../packages/shared/usage-calendar.js';
 import { createCrewLinkRuntime } from '../packages/runtime/index.mjs';
 import { createDesktopService, DESKTOP_ACTOR } from '../electron/desktop-service.mjs';
@@ -16,7 +16,8 @@ import { DESKTOP_SCHEMAS, validateSchema } from '../electron/ipc-router.mjs';
 const bundle = await build({ stdin: { contents: `
   export { McpCard } from './apps/desktop/McpPanel.jsx';
   export { HelperModels, OperationsPanel } from './apps/desktop/OperationsPanel.jsx';
-  export { default as KnowledgePanel } from './apps/desktop/KnowledgePanel.jsx';
+  export { DeviceDiagnostics } from './apps/desktop/PartnerPanel.jsx';
+  export { default as KnowledgePanel, SearchDiagnostics } from './apps/desktop/KnowledgePanel.jsx';
   export { default as MeetingSettings } from './apps/desktop/MeetingSettings.jsx';
   export { default as Settings } from './apps/desktop/Settings.jsx';
   export { default as Connections } from './apps/desktop/Connections.jsx';
@@ -136,7 +137,7 @@ test('U-195 · 副手配置延迟或失败不显示零位，重试后才展示�
   assert.match(body(),/已配置 0 位 \/ 共 0 位.*暂无可分派的员工/);
 });
 
-test('U-199 · 云端音频隐私提示与转写引擎同行，切换本机保留可发现的说明', async () => {
+test('U-199 · 云端音频隐私提示与语音转文字方式同行，切换本机保留可发现的说明', async () => {
   const panel=mount('MeetingSettings',async()=>({engine:'cloud',language:'zh',model:'test',baseUrl:''}));
   const draw=()=>find(panel.draw(),n=>n.type?.name==='TranscriptionSettings').type();
   draw(); panel.effects[0]();
@@ -165,10 +166,10 @@ test('U-200 · 运行记录的筛选、诊断和明细同属默认收起区域�
     assert.equal(rowsOf(details).length,1);
   }
   assert.match(textContent(details),/复制诊断摘要.*高风险.*模型请求/);
-  assert.equal(searchSettings('运行记录')[0].label,'运行与审计');
+  assert.equal(searchSettings('运行记录')[0].label,'运行与操作记录');
   const disclosure={open:false};
   const target = {closest:()=>disclosure,classList:{add(){},remove(){}},scrollIntoView(){}};
-  const clear=highlightSetting({querySelector:selector=>selector.startsWith('h3')?{dataset:{settingId:'运行与审计'}}:selector==='[data-setting-id="audit"]'?target:null},'运行记录');
+  const clear=highlightSetting({querySelector:selector=>selector.startsWith('h3')?{dataset:{settingId:'运行与操作记录'}}:selector==='[data-setting-id="audit"]'?target:null},'运行记录');
   assert.ok(disclosure.open);
   clear();
 });
@@ -227,17 +228,27 @@ test('U-200 · 日志与授权独立加载，切筛选清除旧结果并忽略�
 test('U-191 · 未开放的 IM 不出现在导航、搜索或旧入口，仍能定位沟通规则', () => {
   for (const term of ['外部 IM', '飞书', '钉钉', 'Telegram']) assert.deepEqual(searchSettings(term), []);
   const { draw } = mount('Settings', undefined, {initialSection:'外部 IM 链接'});
-  assert.equal(find(draw(), node => node.type === 'h3').props.children, '模型与引擎');
-  assert.equal(searchSettings('沟通与表达')[0].label, '记忆知识库');
+  assert.equal(find(draw(), node => node.type === 'h3').props.children, '模型与用量');
+  assert.equal(rankedMatches(officeSections,'沟通与表达')[0].label, '记忆知识库');
 });
 
 test('设置关键词筛选后直接切换页面，命令面板可指定初始页', () => {
   const { draw } = mount('Settings', undefined, {initialSection:'用量统计'});
   const heading = () => find(draw(), node => node.type === 'h3').props.children;
-  assert.equal(heading(), '用量统计');
-  for (const [term, label] of [['主题','通用与关于'], ['代理','通用与关于'], ['审批','运行与审计'], ['模型','模型与引擎'], ['备份','公司与迁移'], ['头像','个人资料'], ['语音识别','会议与语音'], ['纪要','会议与语音'], ['项目背景','记忆知识库'], ['向量','记忆知识库'], ['副手模型','模型与引擎'], ['后台消息提醒','通用与关于'], ['持续授权','运行与审计']]) {
+  assert.equal(heading(), '模型与用量');
+  assert.ok(find(draw(), node => node.props?.['data-setting-id'] === 'usage'));
+  for (const [term,label] of [['语音识别','会议与语音'], ['纪要','会议与语音'], ['项目背景','记忆知识库'], ['模板分享','模板分享'], ['技能','技能'], ['计划任务','定时任务']]) {
+    assert.deepEqual(searchSettings(term), []);
+    assert.equal(rankedMatches(officeSections, term)[0].label, label);
+  }
+  for (const [term, label] of [['主题','通用与更新'], ['代理','网络与更新源'], ['审批','运行与操作记录'], ['模型','模型与用量'], ['备份','公司与迁移'], ['MCP','MCP 与工具权限'], ['头像','个人资料'], ['个人资料','个人资料'], ['副手模型','运行与操作记录'], ['会话压缩','运行与操作记录'], ['回退','运行与操作记录'], ['向量','运行与操作记录'], ['设备指纹','网络与更新源'], ['回答深度','模型与用量'], ['后台消息提醒','通用与更新'], ['持续授权','运行与操作记录']]) {
     find(draw(), node => node.props?.['aria-label'] === '搜索设置').props.onChange({target:{value:term}});
-    assert.equal(heading(), label);
+    if (label === '个人资料') {
+      const modal = find(draw(), node => node.props?.title === label);
+      assert.ok(find(modal, node => node.type?.name === 'ProfileSettings'));
+      modal.props.onClose();
+      assert.equal(heading(), 'MCP 与工具权限');
+    } else assert.equal(heading(), label);
     assert.equal(searchSettings(term)[0].label, label);
   }
   assert.deepEqual(searchSettings('不存在的关键词'), []);
@@ -245,6 +256,9 @@ test('设置关键词筛选后直接切换页面，命令面板可指定初始�
 
 test('通用设置仅在命中问题时展示相应操作路径，清空后恢复', () => {
   const { draw } = mount('Settings', undefined, {initialSection:'通用与关于'});
+  const shortcuts = find(draw(), node => node.type === 'details' && find(node, child => child.type === 'summary' && child.props.children === '快捷键'));
+  assert.ok(shortcuts && !shortcuts.props.open);
+  assert.equal(flatten(shortcuts).filter(node => node.type === 'kbd').length, 5);
   const help = () => flatten(draw()).filter(node => node.props?.className === 'settings-help').map(node => node.props.children);
   const search = value => find(draw(), node => node.props?.['aria-label'] === '搜索设置').props.onChange({target:{value}});
   assert.deepEqual(help(), []);
@@ -272,12 +286,12 @@ test('群权限搜索区分本方权限上限与外部授权，按项目编号�
   const opened = [];
   const {draw} = mount('Settings', undefined, {data, initialSection:'通用与关于',onOpenProject:id=>opened.push(id)});
   const search = value => find(draw(), node => node.props?.['aria-label'] === '搜索设置').props.onChange({target:{value}});
-  const rows = () => flatten(draw()).filter(node => node.props?.className === 'setting-row' && node.key);
+  const rows = () => flatten(draw()).filter(node => node.props?.className === 'setting-row' && find(node, child=>child.type==='p') && node.key);
   assert.equal(rows().length,0);
   search('群权限');
   assert.deepEqual(rows().map(row=>find(row,node=>node.type==='p').props.children), [
-    '本方员工权限上限 · 只读','本方员工权限上限 · 工作区可写 · 禁用自动代审','本方员工权限上限 · 按员工权限',
-    '外部授权 · 可读可发言','外部授权 · 未获取',
+    '只读','项目文件夹可写 · 禁用智能把关','按员工权限',
+    '外部授权 · 协同成员','外部授权 · 未获取',
   ]);
   const actions = rows().map(row=>find(row,node=>node.type==='button').props);
   assert.deepEqual(actions.map(action=>action.children),['项目设置','项目设置','项目设置','群详情','群详情']);
@@ -381,6 +395,7 @@ test('记忆知识库在全部项目内搜索正文，切换分类可继续筛�
   draw();
   effects[0]();
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(find(draw(), n=>n.props?.['data-setting-id']==='embedding'),undefined);
   const shown = () => flatten(draw()).filter(node => node.type === 'article').map(node => node.key);
   assert.deepEqual(shown(), ['personal', 'company', 'project']);
   find(draw(), node => node.props?.['aria-label'] === '搜索记忆').props.onChange({ target:{value:'一楼'} });
@@ -479,9 +494,9 @@ test('U-117 · 编辑中自动刷新移除原条目时仍能取消，保留筛�
   assert.ok(find(draw(), node => node.props?.children === '没有匹配的记忆'));
 });
 
-test('知识库随检索刷新资源、推理和关键词降级状态', async () => {
-  const library = {entries:[],indexable:2,indexed:0,bundled:true};
-  const {draw,effects,listeners} = mount('KnowledgePanel', async () => ({...library}));
+test('高级离线搜索随检索刷新体积、索引、推理和关键词降级状态', async () => {
+  const library = {entries:[],indexable:2,indexed:0,bundled:true,modelBytes:118279373};
+  const {draw,effects,listeners} = mount('SearchDiagnostics', async () => ({...library}));
   draw();
   effects[1]();
   async function metrics() {
@@ -489,17 +504,31 @@ test('知识库随检索刷新资源、推理和关键词降级状态', async ()
     draw();
     effects[0]();
     await new Promise(resolve => setImmediate(resolve));
-    const items = find(draw(), node => node.props?.items)?.props.items;
-    return [items[1][1].props.children,items[2][1],items[2][2]];
+    return textContent(draw());
   }
-  assert.equal((await metrics())[0],'资源就绪');
+  assert.match(await metrics(),/112\.8 MB.*已就绪.*0 \/ 2/);
   Object.assign(library,{loaded:true,indexed:1});
-  const [state, count] = await metrics();
-  assert.equal(state,'已加载推理');
-  assert.equal(textContent(count).trim(),'1 / 2');
-  assert.match(find(count,node=>node.type?.name==='InfoTip').props.text,/不含常驻规则/);
+  assert.match(await metrics(),/使用中.*1 \/ 2/);
+  assert.match(find(draw(),node=>node.type?.name==='InfoTip').props.text,/不含固定规则/);
   Object.assign(library,{loaded:false,failed:true});
-  assert.match((await metrics())[2],/关键词/);
+  assert.match(await metrics(),/暂不可用.*关键词/);
+});
+
+test('设备排查仅在高级页显示完整编号，更换名片须二次确认并传原编号', async () => {
+  const nodeId='a'.repeat(64), peer='b'.repeat(64), calls=[];
+  const panel=mount('DeviceDiagnostics', async (channel,payload)=>{
+    calls.push([channel,payload]);
+    return {nodeId,links:[{id:'peer',label:'同事',nodeId:peer}]};
+  }, {refresh:async()=>{}});
+  await afterLoad(panel);
+  assert.ok(textContent(panel.draw()).includes(nodeId) && textContent(panel.draw()).includes(peer));
+  const click=label=>find(panel.draw(),n=>n.props?.children===label).props.onClick();
+  click('更换我的名片');
+  assert.equal(calls.length,1);
+  await click('确认更换');
+  assert.deepEqual(structuredClone(calls[1]),['partner:rotate',{nodeId}]);
+  const normal=mount('Connections',async()=>{}, {data:{nodeIdentity:{nodeId},joinedLinks:[],outgoingLinks:[]}});
+  assert.doesNotMatch(textContent(normal.draw()),/[a-f0-9]{64}|名片编号|设备指纹/);
 });
 
 test('会议纪要格式编辑区保存自定义内容并恢复默认两段式', async () => {
@@ -509,7 +538,7 @@ test('会议纪要格式编辑区保存自定义内容并恢复默认两段式',
   const click = text => find(draw(), n => n.type === 'button' && n.props.children === text).props.onClick();
   assert.match(editor().value, /一、会议摘要[\s\S]*二、重点内容/);
   editor().onChange({target:{value:'  会议成果与后续安排  '}});
-  await click('保存');
+  await click('保存纪要格式');
   assert.equal(preferences.meetingMinutesFormat, '会议成果与后续安排');
   await click('恢复默认');
   assert.equal(preferences.meetingMinutesFormat, '');

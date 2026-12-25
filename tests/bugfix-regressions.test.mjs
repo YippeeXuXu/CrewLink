@@ -310,7 +310,13 @@ test('a provider overflow halves the context up to three times, preserving knowl
   assert.ok(seen[2].context.messages.length < seen[1].context.messages.length);
   assert.match(JSON.stringify(seen[2].context.messages),/用简短句子/);
   assert.doesNotMatch(seen[2].context.messages[0].content,/阶段要点/);
-  assert.equal((await invoke('chat:listMessages',{})).at(-1).contextTrace.recentCount,10);
+  // The recovery request must fit both half the history and the reduced token budget.
+  const originals = request => request.context.messages.filter(row => row.role === 'user' && /原文\d+$/.test(row.content));
+  const before = originals(seen[1]), retained = originals(seen[2]);
+  assert.equal(before.length, 20);
+  assert.ok(retained.length > 0 && retained.length <= before.length / 2);
+  assert.deepEqual(retained, before.slice(-retained.length));
+  assert.equal((await invoke('chat:listMessages',{})).at(-1).contextTrace.recentCount, retained.length);
   assert.ok(seen[2].context.messages.some(row=>row.role==='toolResult' && row.toolName==='crewlink_get_setup_status'));
   await assert.rejects(invoke('work:list'),{code:'ipc/unknown-channel'});
   assert.equal(runtime.usageLedger.listAttempts({runId:run.runId}).length,3);
@@ -1408,14 +1414,14 @@ test('group chat history isolates colleague replies as user messages with role l
   assert.equal(selfAssistantMsgs[0].content[0].text, '前端方案已确认');
 });
 
-test('U-170 · builtin templates v16 preserve steward and support authorized delegation, and set Magpie default port 3425', async t => {
-  assert.equal(BUILTIN_REVISION, 16);
+test('U-170 · builtin templates v17 preserve steward and support authorized delegation, and set Magpie default port 3425', async t => {
+  assert.equal(BUILTIN_REVISION, 17);
   for (const { instructions } of BUILTIN_TEMPLATES) {
     assert.match(instructions, /^用户指定的字数、句数、受众.*严格优先.*只交成稿.*省略过程.*三句汇报.*尾注/);
   }
   const assistant = BUILTIN_TEMPLATES.find(tpl => tpl.key === 'assistant');
   assert.equal(assistant.role, '公司总管');
-  assert.match(assistant.summary, /公司总管（Chief of Staff）/);
+  assert.match(assistant.summary, /现有人手.*获准后组队.*核实首单/);
   for (const required of ['先查现有员工', '已开始的不动', '只在本机所有者与默认管家的获准私聊处理配置', '已有明确授权就直接安排', '不能把工具调用许可当成老板同意增员', '【群聊协作】', '【管理员什么时候说话】', '执行、正常送审和交付过程不插话']) {
     assert.ok(assistant.instructions.includes(required), `assistant missing: ${required}`);
   }
@@ -1423,13 +1429,8 @@ test('U-170 · builtin templates v16 preserve steward and support authorized del
     assert.equal(assistant.instructions.includes(forbidden), false, `assistant must not contain: ${forbidden}`);
   }
 
-  const otherAgentKeys = [
-    'project-lead', 'product-designer', 'frontend-engineer', 'code-engineer',
-    'test-engineer', 'reviewer', 'researcher', 'memory-keeper', 'data-analyst',
-  ];
-  for (const key of otherAgentKeys) {
-    const tpl = BUILTIN_TEMPLATES.find(row => row.key === key);
-    assert.equal(tpl?.kind, 'agent', key);
+  for (const tpl of BUILTIN_TEMPLATES.filter(row => row.kind === 'agent' && row.key !== 'assistant')) {
+    const { key } = tpl;
     assert.ok(tpl.instructions.includes('【表达与沟通】'), `${key} missing 【表达与沟通】`);
     assert.ok(tpl.instructions.includes('【群聊协作】'), `${key} missing 【群聊协作】`);
     if (key === 'project-lead') {
@@ -1596,7 +1597,7 @@ for (const linked of [true, false]) test('quoted document pins the actual snapsh
   const messageId = runtime.workspaceStore.listMessages(project.id).at(-1).messageId;
   const target = {roomId:project.id,kind:'project-file',relPath:filePath,messageId};
   const original = await invoke('delivery:resolve',target);
-  const retry = await invoke('chat:send',{projectId:project.id,replyTo:{messageId},text:'改成周二',
+  const retry = await invoke('chat:send',{projectId:project.id,employeeId:'source',replyTo:{messageId},text:'改成周二',
     delivery:{kind:target.kind,relPath:filePath,versionId:original.versionId}});
   assert.equal((await waitRun(runtime,retry.runId)).status,'committed');
   assert.match(JSON.stringify(seen[2].context.messages.at(-1)),/改成周二/);
@@ -2740,10 +2741,8 @@ test('U-179 · 知识库和管家共用同一条规则，本方员工仅注入�
   assert.equal(original.title, '默认沟通与表达规则');
   for (const employeeId of ['steward',employee.id]) {
     const request = await run({employeeId});
-    assert.equal(request.content.split('①②③④').length, 2);
-    assert.equal(request.content.split('sha256 校验码').length, 2);
-    assert.match(request.content, /按推荐吧.*逐页目检.*从原始源表独立复算.*不得复用执行人的脚本.*不得要求接手人在群里回报/s);
-    assert.ok(request.content.includes(JSON.stringify(original.text)));
+    assert.equal(request.content.split(JSON.stringify(original.text)).length, 2);
+    assert.equal(request.content.split('SHA 校验码').length, 2);
     assert.equal(request.toolsAdded.some(tool => tool.name==='crewlink_update_communication'), employeeId==='steward');
   }
   const custom = await invoke('knowledge:save', {entryId:original.id,expectedRevision:original.revision,
@@ -2753,9 +2752,9 @@ test('U-179 · 知识库和管家共用同一条规则，本方员工仅注入�
   const group = {projectId:project.id, employeeId:employee.id};
   const updated = await run(group);
   assert.match(updated.content, /使用内部口径甲/);
-  assert.doesNotMatch(updated.content, /①②③④|sha256 校验码|不例行催问|按推荐吧|逐页目检|从原始源表独立复算|不得要求接手人在群里回报/);
+  assert.doesNotMatch(updated.content, /群里交接只发|SHA 校验码|需要拍板的事一次问完|①②③④|sha256 校验码|逐页目检/);
   const disabled = await invoke('knowledge:communication', {expectedRevision:custom.revision, enabled:false});
-  assert.doesNotMatch((await run(group)).content, /使用内部口径甲|①②③④/);
+  assert.doesNotMatch((await run(group)).content, /使用内部口径甲|群里交接只发/);
   let prompts = 0;
   const unsubscribe = engine.subscribe(owner, event => {
     if (event.type==='interaction' && event.interaction.status==='pending') {
@@ -2776,11 +2775,11 @@ test('U-179 · 知识库和管家共用同一条规则，本方员工仅注入�
   assert.deepEqual(after,await read());
   assert.equal(after.text,args.text);
   assert.match(current.content,/使用内部口径乙/);
-  assert.doesNotMatch(current.content,/使用内部口径甲|①②③④/);
+  assert.doesNotMatch(current.content,/使用内部口径甲|群里交接只发/);
   assert.match((await run(group)).content,/使用内部口径乙/);
   await store.setMember(project.id,'human:'+'a'.repeat(64),'member',owner);
   const external = await run(group);
-  assert.doesNotMatch(external.content,/使用内部口径乙|①②③④/);
+  assert.doesNotMatch(external.content,/使用内部口径乙|群里交接只发/);
   assert.ok(!external.toolsAdded.some(tool => tool.name.includes('communication')));
   const reset = await invoke('knowledge:communication', {expectedRevision:after.revision, reset:true});
   assert.equal(reset.text,original.text);

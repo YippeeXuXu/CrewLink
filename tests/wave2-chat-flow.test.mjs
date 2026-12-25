@@ -71,6 +71,29 @@ test('group mention picker filters, dismisses until text changes, then selects t
   assert.equal(h.calls.filter(call => call.method === 'chat:send').length, 0);
 });
 
+test('Phase 1 · 普通发图与 @所有人 不排队、不绑定看图服务，删除一个点名也不会留下隐形收件人',async t=>{
+  const image = {id:'photo',name:'图.png',kind:'image',mime:'image/png'};
+  const h = harness(t, async method => method === 'chat:listMessages' ? [] :
+    method === 'chat:pickAttachments' ? {attachments:[image]} : {});
+  h.props.data.providerAccounts=[];
+  h.switchRoom({projectId:project.id},undefined,project);
+  h.emit({type:'activity',roomId:project.id,runId:'busy',employeeId:writer.id,phase:'thinking'});
+  const type = value => h.one('textarea').props.onChange({target:{value}});
+  await h.settle();
+  h.one('select').props.onChange(writer.id);
+  assert.match(h.one('textarea').props.value,/@写作员工/);
+  type('');
+  await h.button('添加附件').props.onClick();
+  await h.button('发送').props.onClick();
+  type('@所有人 会议改期');
+  await h.button('发送').props.onClick();
+  const sent = h.calls.filter(c=>c.method==='chat:send').map(c=>c.payload);
+  assert.deepEqual(sent.map(s=>s.text),['','@所有人 会议改期']);
+  assert.deepEqual(sent[0].attachments,[{id:image.id}]);
+  for (const payload of sent) for (const key of ['employeeId','employeeIds','waitForAll','vision']) assert.ok(!(key in payload));
+  assert.equal(h.calls.some(c=>c.method==='outbox:save'),false);
+});
+
 test('joined read-only projects disable the composer and point to the current grant', async t => {
   const h = harness(t);
   const joined = { ...project, joinedLinkId:'joined' };
@@ -103,7 +126,7 @@ test('U-210 · joined chat distinguishes public mentions, local help, remote ass
   assert.equal(h.one('div',n=>n.props.className==='message-time-divider').props.children,event.text);
   assert.equal(h.one('button',n=>n.props.className==='prompt-chip'),undefined);
   assert.equal(h.one('select').props.value,'');
-  assert.equal(h.button('添加附件'),undefined);
+  assert.equal(h.button('添加附件').props.disabled,false);
   const type = value => h.one('textarea').props.onChange({target:{value}});
   const post = async text => {
     type(text);
@@ -112,7 +135,7 @@ test('U-210 · joined chat distinguishes public mentions, local help, remote ass
   };
   type('@');
   const menu = h.one('mention-menu').props.items;
-  assert.equal(menu.length,9);
+  assert.equal(menu.length,10);
   assert.equal(menu.find(m=>m.label==='讲师5').description,'对方员工·可安排');
   assert.equal(menu.some(m=>m.label==='设计员工'),false);
   const accounts = h.props.data.providerAccounts;
@@ -124,7 +147,7 @@ test('U-210 · joined chat distinguishes public mentions, local help, remote ass
   assert.equal(human.remoteEmployeeIds,undefined);
   assert.equal(human.employeeId,undefined);
   h.props.data.joinedLinks = [{...link,accessLevel:'participate'}];
-  assert.equal((await post('@讲师5 讲解')).remoteEmployeeIds,undefined);
+  assert.deepEqual((await post('@讲师5 讲解')).remoteEmployeeIds,['peer:host:5']);
   h.props.data.providerAccounts = accounts;
   assert.equal((await post('@写作员工 记录')).employeeId,'writer');
   h.props.data.joinedLinks = [{...link,connectionStatus:'offline'}];
@@ -191,17 +214,17 @@ test('choice events are scoped to their room, answered through the dock and clea
 });
 
 
-test('quoting a project employee selects that employee while preserving the draft', async t => {
+test('quoting a project employee preserves the draft and sends no assignment', async t => {
   const message = { messageId: 'group-reply', roomId: 'project', authorPrincipalId: 'local:designer', role: 'assistant', text: '设计方案' };
   const h = harness(t, async method => method === 'chat:listMessages' ? [message] : {});
   h.props.selection = { projectId: 'project' }; h.props.project = { id: 'project', name: '项目', status: 'active', members: [{ principalId: 'local:writer', role: 'coordinator' }, { principalId: 'local:designer', role: 'member' }] }; h.props.employee = undefined; h.render();
   await h.settle(); h.one('textarea').props.onChange({ target: { value: '请继续完善' } });
-  assert.equal(h.one('select').props.value, 'writer');
+  assert.equal(h.one('select').props.value, '');
   h.one('message').props.onQuote(message);
-  assert.equal(h.one('select').props.value, 'designer'); assert.equal(h.one('textarea').props.value, '请继续完善');
+  assert.equal(h.one('select').props.value, ''); assert.equal(h.one('textarea').props.value, '请继续完善');
   await h.button('发送').props.onClick();
   const payload = h.calls.find(call => call.method === 'chat:send').payload;
-  assert.equal(payload.employeeId, 'designer'); assert.equal(payload.projectId, 'project'); assert.deepEqual(payload.replyTo, { messageId: 'group-reply' });
+  assert.equal(payload.employeeId, undefined); assert.equal(payload.projectId, 'project'); assert.deepEqual(payload.replyTo, { messageId: 'group-reply' });
 });
 
 test('approval leaves the conversation readable and submits quietly', async t => {
@@ -401,19 +424,19 @@ test('U-207 · 群内按实际收件人发送，委派来源和缺少身份的�
   h.props.data = { ...h.props.data, activeRuns:[running] };
   const type = value => h.one('textarea').props.onChange({target:{value}});
   type('核对预算');
-  assert.ok(h.button('加入队列'), '未点名时协调员正忙');
+  assert.ok(h.button('发送'), '未点名时不受协调员忙碌影响');
   h.one('select').props.onChange(designer.id);
   assert.equal(h.button('本轮插话'), undefined);
   await h.button('发送').props.onClick();
   h.emit({type:'activity',roomId:project.id,runId:'unknown',phase:'thinking'});
-  type('@所有人 核对结果');
+  type('@写作员工 @设计员工 核对结果');
   await h.button('加入队列').props.onClick();
   await h.settle();
   type('＠设计员工 独立作图');
   await h.button('发送').props.onClick();
   await h.settle();
   const sent = () => h.calls.filter(call=>call.method==='chat:send').map(call=>call.payload);
-  assert.deepEqual(sent().map(({text,employeeId})=>[text,employeeId]), [['核对预算',designer.id],['＠设计员工 独立作图',designer.id]]);
+  assert.deepEqual(sent().map(({text,employeeId})=>[text,employeeId]), [['核对预算 @设计员工 ',designer.id],['＠设计员工 独立作图',designer.id]]);
   assert.equal(findAll(h.render(),node=>node.props?.['aria-label']==='丢弃待发消息').length,1);
   const drawing = {roomId:project.id,runId:'drawing',employeeId:designer.id,chainRootId:'new'};
   h.emit({...drawing,type:'activity',phase:'thinking'});
@@ -423,7 +446,7 @@ test('U-207 · 群内按实际收件人发送，委派来源和缺少身份的�
   h.emit({...drawing,type:'run_status',status:'committed'});
   await h.settle();
   assert.deepEqual(sent()[2].employeeIds,[writer.id,designer.id]);
-  assert.equal(sent()[2].text,'@所有人 核对结果');
+  assert.equal(sent()[2].text,'@写作员工 @设计员工 核对结果');
 });
 
 test('U-207 · 两条独立运行交错回复，插话和待发引导只发给指定员工，停止只暂停对应待发', async t => {
@@ -535,7 +558,7 @@ test('archived project messages remain recoverable in another conversation after
   const h = harness(t);
   h.switchRoom({ projectId: project.id }, null, project);
   h.emit({ type: 'activity', runId: 'ongoing', roomId: project.id, employeeId: writer.id, phase: 'thinking' });
-  h.one('textarea').props.onChange({ target: { value: '稍候执行这项工作' } });
+  h.one('textarea').props.onChange({ target: { value: '@写作员工 稍候执行这项工作' } });
   await h.button('加入队列').props.onClick();
   h.props.data = { ...h.props.data, projects: [{ ...project, status: 'archived' }] };
   h.emit({ type: 'run_status', runId: 'ongoing', roomId: project.id, status: 'committed' });
@@ -546,7 +569,7 @@ test('archived project messages remain recoverable in another conversation after
   assert.ok(reopened.one('details', node => node.props.className === 'chat-outbox'));
   assert.equal(reopened.calls.some(call => call.method === 'chat:send'), false);
   await reopened.button('复制正文').props.onClick();
-  assert.deepEqual(reopened.calls.find(call => call.method === 'clipboard:writeText')?.payload, { text: '稍候执行这项工作' });
+  assert.deepEqual(reopened.calls.find(call => call.method === 'clipboard:writeText')?.payload, { text: '@写作员工 稍候执行这项工作' });
   await reopened.button('丢弃待发消息').props.onClick();
   assert.equal(reopened.one('details', node => node.props.className === 'chat-outbox'), undefined);
 });
@@ -856,6 +879,66 @@ test('a room change, multi-select or failed poll preserves the last partial even
   assert.ok(!h.calls.some(c=>['dictation:cancel','chat:send'].includes(c.method)));
 });
 
+test('首次欢迎卡按步切换，跳过后重新打开仍保持关闭', () => {
+  const saved = new Map();
+  function mount() {
+    const module = { exports:{} };
+    runInNewContext(bundle.outputFiles[0].text, {module,exports:module.exports,
+      localStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)}});
+    return () => { module.exports.begin(); return module.exports.WelcomeSteps(); };
+  }
+  const draw = mount();
+  const click = label => findAll(draw(), n=>n.type==='button' && n.props.children===label)[0].props.onClick();
+  assert.match(JSON.stringify(draw()), /认识默认管家/);
+  click('下一步');
+  assert.match(JSON.stringify(draw()), /把文件拖进来/);
+  click('下一步');
+  assert.match(JSON.stringify(draw()), /一句话拉群/);
+  click('上一步');
+  click('跳过');
+  assert.equal(draw(), null);
+  assert.equal(mount()(), null);
+});
+
+test('空管家本地迎新与示例只预填，发送走原路径，密钥错误保留修复入口', async t => {
+  const h = harness(t, async method => {
+    if (method === 'chat:listMessages') return [];
+    if (method === 'chat:send') throw new Error('provider/invalid-api-key');
+    return {};
+  });
+  const steward = {id:'steward',name:'默认管家',status:'active'};
+  h.props.data.employees.push(steward);
+  h.props.savePreferences = ()=>{};
+  let account, models = 0;
+  h.props.editKey = a=>{account=a;};
+  h.props.openModels = ()=>{models++;};
+  h.switchRoom({employeeId:steward.id},steward);
+  await h.settle();
+  assert.equal(findAll(h.render(), n=>n.props?.className==='prompt-chip').length,3);
+  assert.ok(h.one('p', n=>String(n.props.children).includes('我是你的管家')));
+  assert.equal(h.button('更多工具').props['aria-expanded'],false);
+  h.button('更多工具').props.onClick();
+  const menu = h.one('menu', n=>n.props.label==='更多工具');
+  assert.equal(menu.props.open,true);
+  assert.deepEqual(findAll(menu,n=>n.props?.role==='menuitem').map(n=>n.props.children.at(-1)),
+    ['命令面板','润色提问','图片创作','会议录音与纪要','定时任务']);
+  menu.props.onOpenChange(false);
+  h.button('写一封周报催交通知').props.onClick();
+  assert.equal(h.one('textarea').props.value,'写一封周报催交通知');
+  assert.equal(h.calls.some(c=>c.method==='chat:send'),false);
+  await h.button('发送').props.onClick();
+  assert.deepEqual(h.calls.filter(c=>c.method==='chat:send').map(c=>c.payload.text),['写一封周报催交通知']);
+  h.advance(5000);
+  assert.match(h.one('div',n=>n.props.className==='model-repair').props.children[0].props.children,/密钥无效/);
+  h.button('修改密钥').props.onClick();
+  assert.equal(account.id,'model-account');
+  h.button('换模型').props.onClick();
+  assert.equal(models,1);
+  h.button('关闭模型提示').props.onClick();
+  assert.equal(h.button('修改密钥'),undefined);
+  assert.equal(h.one('textarea').props.value,'写一封周报催交通知');
+});
+
 test('steward setup probes before saving, selects the default, collapses and returns after disabling', async () => {
   const module = {exports:{}}, calls=[];
   let ok=false;
@@ -871,7 +954,10 @@ test('steward setup probes before saving, selects the default, collapses and ret
   const form=()=>findAll(render(),n=>n.type==='form')[0];
   const input={value:'fixture'};
   const submit=()=>form().props.onSubmit({preventDefault(){},currentTarget:{elements:{secret:input}}});
-  assert.equal(findAll(render(),n=>n.type==='h3').length,3);
+  const brands = findAll(render(),n=>n.props?.className==='brand-options')[0].props.children;
+  assert.deepEqual(plain(brands.map(b=>b.props.children)),['DeepSeek','通义千问','豆包','智谱','Kimi','OpenAI','Claude']);
+  assert.equal(findAll(render(),n=>n.type==='details')[0].props.open,undefined);
+  assert.equal(findAll(render(),n=>n.type==='input' && n.props.type==='password').length,1);
   assert.equal(findAll(render(),n=>n.type==='input')[0].props.type,'password');
   await submit();
   assert.deepEqual(calls.map(c=>c[0]),['provider:testConnection']);
@@ -880,10 +966,24 @@ test('steward setup probes before saving, selects the default, collapses and ret
   assert.equal(input.value,'');
   assert.equal(calls[2][0],'provider:saveAccount');
   assert.equal(calls[2][1].baseUrl,'https://api.deepseek.com/v1');
-  assert.deepEqual(data.defaultModelConfig,{providerAccountId:'account',modelId:'deepseek-chat',reasoningEffort:'off'});
-  assert.match(render().props.children,/DeepSeek 已连通/);
+  assert.deepEqual(data.defaultModelConfig,{providerAccountId:'account',modelId:'deepseek-v4.1-flash',reasoningEffort:'off'});
+  assert.match(render().props.children.join(''),/DeepSeek 已连通/);
   props.hasModel=false;
   assert.ok(form());
+  const password=findAll(render(),n=>n.props?.name==='secret')[0];
+  input.value='other-key'; input.focus=()=>{};
+  password.props.ref.current=input;
+  findAll(render(),n=>n.props?.children==='通义千问')[0].props.onClick();
+  assert.equal(input.value,'');
+  input.value=' test-key ';
+  await submit();
+  assert.deepEqual(calls.slice(-3).map(c=>c[0]),['provider:testConnection','provider:saveAccount','defaultModel:save']);
+  const [probe,account,model]=calls.slice(-3).map(c=>c[1]);
+  assert.equal(probe.baseUrl,'https://dashscope.aliyuncs.com/compatible-mode/v1');
+  assert.equal(account.vendor,'custom');
+  assert.equal(account.apiKey,'test-key');
+  assert.deepEqual(account.manualModels,[probe.modelId]);
+  assert.deepEqual(model,{providerAccountId:'account',modelId:'qwen-plus',reasoningEffort:'off'});
 });
 
 test('a failed or oversized drop does not discard subsequent attachments', async t=>{
@@ -952,9 +1052,14 @@ test('U-144 · an empty group offers add member directly and never prompts for a
   await h.settle();
   const select=h.one('select',node=>node.props.label==='添加员工');
   assert.ok(select);
+  const quick = h.one('button',node=>node.props.className==='prompt-chip');
+  assert.ok(quick);
+  await quick.props.onClick();
+  assert.deepEqual(h.calls.find(c=>c.method==='project:addMember').payload,{projectId:project.id,employeeId:'writer',role:'executor'});
   assert.equal(h.button('配置模型'),undefined);
   await select.props.onChange('writer');
-  assert.deepEqual(h.calls.find(call=>call.method==='project:addMember').payload,{projectId:project.id,employeeId:'writer',role:'executor'});
+  assert.equal(h.calls.filter(call=>call.method==='project:addMember').length,2);
+  assert.deepEqual(h.calls.findLast(call=>call.method==='project:addMember').payload,{projectId:project.id,employeeId:'writer',role:'executor'});
 });
 
 test('U-140 · after a stop an idle recipient accepts a new message without resuming the paused queue',async t=>{
@@ -1185,9 +1290,9 @@ test('U-163 stream is scoped to request and room, cancellable, restorable and ne
     return {};
   });
   await h.settle();
-  assert.equal(h.button('优化提示词').props.disabled,true);
+  assert.equal(h.button('润色提问').props.disabled,true);
   h.one('textarea').props.onChange({target:{value:'核对一下'}});
-  h.button('优化提示词').props.onClick();
+  h.button('润色提问').props.onClick();
   const {payload}=h.calls.find(c=>c.method==='prompt:optimize');
   assert.deepEqual(payload,{roomId:roomA,employeeId:'writer',requestId:'trigger-id',draft:'核对一下',attachmentNames:[]});
   const emit = (requestId,delta) => h.emit({type:'prompt_delta',roomId:roomA,requestId,delta});
@@ -1204,12 +1309,12 @@ test('U-163 stream is scoped to request and room, cancellable, restorable and ne
   assert.equal(h.one('textarea').props.value,'逐项核对。');
   h.button('还原原文').props.onClick();
   assert.equal(h.one('textarea').props.value,'核对一下');
-  h.button('优化提示词').props.onClick();
+  h.button('润色提问').props.onClick();
   h.button('停止优化').props.onClick();
   jobs[1].resolve({text:'过期结果'});
   await h.settle();
   assert.equal(h.one('textarea').props.value,'核对一下');
-  h.button('优化提示词').props.onClick();
+  h.button('润色提问').props.onClick();
   h.switchRoom({employeeId:'designer'},designer);
   jobs[2].resolve({text:'另一会话结果'});
   await h.settle();
@@ -1219,7 +1324,7 @@ test('U-163 stream is scoped to request and room, cancellable, restorable and ne
   assert.equal(h.one('textarea').props.value,'核对一下');
 });
 
-test('U-165 slash keyboard inserts markers, routes exact commands and calculates the selected employee’s occupancy',async t=>{
+test('U-165 slash keyboard inserts markers, routes exact commands without exposing occupancy',async t=>{
   const opened=[];
   const h=harness(t,async method=>method==='chat:listMessages' ? [] : method==='knowledge:status' ? {estimatedTokens:37,usable:100} : {},
     {nextProps:{savePreferences(){},openKnowledge:id=>opened.push(id),openSettings:id=>opened.push(id),openSchedules:scope=>opened.push(plain(scope))}});
@@ -1231,8 +1336,8 @@ test('U-165 slash keyboard inserts markers, routes exact commands and calculates
   h.render();
   await h.settle();
   const menu=()=>h.one('command-menu').props;
-  assert.deepEqual(plain(menu().commands.filter(c=>c.group==='会话与系统动作').map(c=>c.name)),['压缩','优化提示词','MCP','用量','讨论','会议','定时']);
-  assert.equal(menu().commands.find(c=>c.name==='压缩').description,'已使用 37%');
+  assert.deepEqual(plain(menu().commands.filter(c=>c.group==='会话与系统动作').map(c=>c.name)),['压缩','润色提问','MCP','用量','讨论','会议','定时']);
+  assert.equal(menu().commands.find(c=>c.name==='压缩').description,'整理前文，保留原消息');
   key('ArrowDown'); key('Enter');
   assert.equal(h.one('textarea').props.value,'初稿 [skill:proof] ');
   h.props.data.skills = [
@@ -1260,7 +1365,7 @@ test('U-165 slash keyboard inserts markers, routes exact commands and calculates
   h.switchRoom({projectId:project.id},null,external);
   type('/');
   assert.deepEqual(plain(menu().commands.map(c=>c.name)),['管理常用指令']);
-  assert.equal(h.button('优化提示词'),undefined);
+  assert.equal(h.button('润色提问'),undefined);
 });
 
 test('U-163/165/167 · 斜线触发只优化完整草稿，取消或重启不保存半成品，改写后长文仍按附件发送',async t=>{
@@ -1276,14 +1381,14 @@ test('U-163/165/167 · 斜线触发只优化完整草稿，取消或重启不保
   const key=key=>input().onKeyDown({key,nativeEvent:{},preventDefault(){}});
   await h.settle();
   const source='  [skill:proof]  '+ '分段材料。'.repeat(3000)+'\n';
-  type(source+'/优化提示词');
+  type(source+'/润色提问');
   key('Enter');
   assert.equal(h.calls.find(c=>c.method==='prompt:optimize').payload.draft,source);
   h.emit({type:'prompt_delta',roomId:roomA,requestId:'trigger-id',delta:'临时结果'});
   assert.equal(input().value,'临时结果');
   key('Escape');
   assert.equal(input().value,source);
-  h.button('优化提示词').props.onClick();
+  h.button('润色提问').props.onClick();
   jobs[1].resolve({text:source+'请复核。'});
   await h.settle();
   assert.equal(input().value,source+'请复核。');
@@ -1294,8 +1399,8 @@ test('U-163/165/167 · 斜线触发只优化完整草稿，取消或重启不保
   assert.deepEqual(h.calls.find(c=>c.method==='chat:send').payload.attachments,[{id:'long'}]);
   type('/原文');
   key('Escape');
-  assert.equal(h.button('优化提示词').props.disabled,false);
-  h.button('优化提示词').props.onClick();
+  assert.equal(h.button('润色提问').props.disabled,false);
+  h.button('润色提问').props.onClick();
   h.emit({type:'prompt_delta',roomId:roomA,requestId:h.calls.findLast(c=>c.method==='prompt:optimize').payload.requestId,delta:'临时'});
   assert.equal(input().value,'临时');
   const restored=h.reopen();

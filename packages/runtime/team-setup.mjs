@@ -56,9 +56,9 @@ export function describeProjectOptions(input, creating = false, current) {
     input.goal !== undefined && ('长期目标：' + (input.goal || '清空')),
     input.description !== undefined && ('项目背景：' + (input.description || '清空')),
     mode && '协作方式：' + ({direct:'由交付人直接交付',coordinator_summary:'协调员自动汇总',off:'关闭自动汇总及直交提示'})[mode] + '。',
-    (creating || input.sandboxLimit) && (sandboxLimit === 'inherit' ? '沿用员工的沙箱范围。' : '项目内最高为「' + (sandboxLimit === 'read_only' ? '只读' : '工作区可写') + '」。'),
-    (creating || input.allowAutoReview !== undefined) && (allowAutoReview ? '允许已启用自动代审的员工使用代审。' : '项目内禁用自动代审。'),
-    (creating || input.allowExternalDownload !== undefined) && (input.allowExternalDownload ? '允许获授权的外部成员下载文件。' : '禁止外部成员下载文件。'),
+    (creating || input.sandboxLimit) && (sandboxLimit === 'inherit' ? '沿用员工的文件访问权限。' : '项目内最高为「' + (sandboxLimit === 'read_only' ? '只读' : '项目文件夹可写') + '」。'),
+    (creating || input.allowAutoReview !== undefined) && (allowAutoReview ? '允许员工使用智能把关。' : '项目内禁用智能把关。'),
+    (creating || input.allowExternalDownload !== undefined) && (input.allowExternalDownload !== false ? '允许获授权的外部成员下载文件。' : '禁止外部成员下载文件。'),
   ].filter(Boolean).join('\n');
 }
 
@@ -116,7 +116,7 @@ export function describeModel(modelId, reasoningEffort) {
   const name = friendlyModelName(summaryText(modelId)) || '默认模型';
   const strength = effort[reasoningEffort];
   if (!strength || strength === '默认') return name;
-  return name + (reasoningEffort === 'none' ? '，关闭思考' : '，思考强度设为「' + strength + '」');
+  return name + (reasoningEffort === 'none' ? '，关闭思考' : '，回答深度设为「' + strength + '」');
 }
 
 function teamQuestion(plan) {

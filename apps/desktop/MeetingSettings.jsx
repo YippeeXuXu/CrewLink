@@ -62,10 +62,10 @@ function TranscriptionSettings() {
   </div>;
   return <section className="settings-group" data-setting-id="transcription">
     <h4>会议转写</h4>
-    {saved && <div className="settings-group-body">
-      <div className="setting-row"><span><label htmlFor="asr-engine">转写引擎</label> <InfoTip label="云端转写隐私说明" text="音频分段将发送至所选云端语音服务。未转写的分段暂存本机，重试成功或删除会议后清除。" /></span>
-        <CustomSelect id="asr-engine" aria-label="转写引擎" disabled={busy} value={draft.engine} onChange={value => edit('engine',value)}
-          options={[{value:'local',label:'本机离线 SenseVoice（免费）'},{value:'cloud',label:'云端高精度 ASR'}]} />
+    {saved && <div className="inset-card inset-rows">
+      <div className="setting-row"><span><label htmlFor="asr-engine">语音转文字方式</label> <InfoTip label="云端转写隐私说明" text="音频分段将发送至所选云端语音服务。未转写的分段暂存本机，重试成功或删除会议后清除。" /></span>
+        <CustomSelect id="asr-engine" aria-label="语音转文字方式" disabled={busy} value={draft.engine} onChange={value => edit('engine',value)}
+          options={[{value:'local',label:'本机离线'},{value:'cloud',label:'云端高清'}]} />
       </div>
       {cloud && <>
         {field('baseUrl','接口地址','兼容 OpenAI 的基础地址或完整转写地址')}
@@ -110,29 +110,31 @@ function SpeechSettings() {
     catch (e) { setError(errorText(e)); }
   }
   if (!isDesktop) return null;
-  const engine = { sensevoice: 'SenseVoice', system: '系统识别', unavailable: '仅导入字幕' };
+  const engine = { sensevoice: '本机离线', system: '系统识别', unavailable: '仅导入字幕' };
   return <section className="settings-group" data-setting-id="speech">
     <h4>语音识别 <InfoTip label="离线语音模型说明" text="聊天语音输入和本机转写需要启用离线语音模型。" /></h4>
-    {state && <SettingsMetrics items={[
-      ['本机引擎', engine[state.engine]],
-      ['离线语音模型', <StatusPill tone={state.ready ? 'success' : 'muted'}>
-        {state.ready ? state.bundled ? '内置就绪' : '已就绪' : state.downloading ? '下载中' : state.addon ? '待下载' : '不可用'}
-      </StatusPill>],
-      ['模型大小', fileSize(state.total) || '—'],
-      ...(state.web ? [['麦克风',state.microphone],['系统声音',state.systemAudio]] : []),
-    ]} />}
-    {state?.web && !state.addon && <small className="error">缺少离线语音组件，请重新安装适用于本机的 CrewLink。</small>}
-    {state?.ready && <label className="setting-row settings-group-body"><span>本机识别与声纹分离</span>
-      <input type="checkbox" role="switch" checked={state.enabled} onChange={e => change('meeting:configureAsr', { enabled: e.target.checked })} />
-    </label>}
-    {state?.addon && !state.ready && <button type="button" className="secondary-button" disabled={state.downloading} onClick={() => change('meeting:downloadAsr')}>
-      {state.downloading ? '下载并校验中 · ' + Math.floor(state.bytes * 100 / state.total) + '%' : state.failed ? '重试并续传' : '下载并启用高精度引擎'}
-    </button>}
-    {(error || state?.failed) && <small className="error" role="alert">{error || '高精度识别暂不可用，请重试。'}</small>}
+    <div className="inset-card inset-rows">
+      {state && <SettingsMetrics items={[
+        ['识别方式', engine[state.engine]],
+        ['离线语音模型', <StatusPill tone={state.ready ? 'success' : 'muted'}>
+          {state.ready ? state.bundled ? '内置就绪' : '已就绪' : state.downloading ? '下载中' : state.addon ? '待下载' : '不可用'}
+        </StatusPill>],
+        ['模型大小', fileSize(state.total) || '—'],
+        ...(state.web ? [['麦克风',state.microphone],['系统声音',state.systemAudio]] : []),
+      ]} />}
+      {state?.web && !state.addon && <small className="error">缺少离线语音组件，请重新安装适用于本机的 CrewLink。</small>}
+      {state?.ready && <label className="setting-row"><span>本机识别与声纹分离</span>
+        <input type="checkbox" role="switch" checked={state.enabled} onChange={e => change('meeting:configureAsr', { enabled: e.target.checked })} />
+      </label>}
+      {state?.addon && !state.ready && <button type="button" className="secondary-button" disabled={state.downloading} onClick={() => change('meeting:downloadAsr')}>
+        {state.downloading ? '下载并校验中 · ' + Math.floor(state.bytes * 100 / state.total) + '%' : state.failed ? '重试并续传' : '下载并启用本机识别'}
+      </button>}
+      {(error || state?.failed) && <small className="error" role="alert">{error || '高精度识别暂不可用，请重试。'}</small>}
+    </div>
   </section>;
 }
 
-export default function MeetingSettings({ preferences, savePreferences }) {
+export default function MeetingSettings({ pageActions = actions => actions, preferences, savePreferences }) {
   const saved = preferences.meetingMinutesFormat || defaultFormat;
   const [draft, setDraft] = useState(saved), [busy, setBusy] = useState(false), [status, setStatus] = useState('');
   async function save(value) {
@@ -149,10 +151,10 @@ export default function MeetingSettings({ preferences, savePreferences }) {
     <TranscriptionSettings />
     <section className="settings-group" data-setting-id="minutes">
       <h4><label htmlFor="minutes-format">会议纪要格式</label> <StatusPill tag tone="accent">{preferences.meetingMinutesFormat ? '自定义' : '默认'}</StatusPill></h4>
-      <div className="settings-group-body model-rule-editor">
+      <div className="model-rule-editor inset-card inset-body">
         <textarea id="minutes-format" rows={6} maxLength={4000} value={draft} disabled={busy} onChange={e => { setDraft(e.target.value); setStatus(''); }} />
         <div className="row wrap">
-          <button type="button" className="primary-button" disabled={busy || !draft.trim() || draft.trim() === saved} onClick={() => save(draft.trim())}>保存</button>
+          {pageActions(<button type="button" className="primary-button" disabled={busy || !draft.trim() || draft.trim() === saved} onClick={() => save(draft.trim())} aria-label="保存会议纪要格式">保存纪要格式</button>)}
           <button type="button" className="secondary-button" disabled={busy || (!preferences.meetingMinutesFormat && draft === defaultFormat)} onClick={() => save('')}>恢复默认</button>
           <small role="status">{status}</small>
         </div>

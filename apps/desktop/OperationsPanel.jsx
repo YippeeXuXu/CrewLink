@@ -13,14 +13,14 @@ import { CustomSelect, GroupedModelSelect } from './components/Select.jsx';
 const labels = {
   auto_memory:'整理自动记忆', crewlink_get_auto_memory:'查看自动记忆', crewlink_update_auto_memory:'管理自动记忆',
   crewlink_update_meeting_transcription:'修改会议转写设置', crewlink_update_light_mode:'修改轻量模式',
-  prompt_optimize:'优化提示词', crewlink_update_prompt_optimizer:'修改提示词优化设置',
+  prompt_optimize:'润色提问', crewlink_update_prompt_optimizer:'修改提示词优化设置',
   compact:'整理上下文', crewlink_update_compaction:'修改会话压缩设置',
   ...LOCAL_TOOL_LABELS,
   escalated:'转人工确认', read_skill:'读取技能', read_chat_attachment:'读取聊天附件',
   crewlink_get_setup_status:'查看团队现状', crewlink_plan_team:'提出组队方案', crewlink_propose_team_setup:'提出组队方案',
   crewlink_create_employee:'创建员工', crewlink_create_project:'创建项目群', crewlink_update_employee:'修改员工', crewlink_batch_update_employees:'批量配置员工', crewlink_update_project:'修改项目群',
   crewlink_add_project_member:'拉入项目成员', crewlink_post_project_message:'派出首单',
-  model:'模型请求', approval:'审批', file:'文件', smart_review:'自动代审', tool:'工具', run:'员工回复', ipc:'桌面操作',
+  model:'模型请求', approval:'审批', file:'文件', smart_review:'智能把关', tool:'工具', run:'员工回复', ipc:'桌面操作',
   pending:'待确认', approve_once:'允许一次', approve_directory:'会话目录授权', approve_project:'项目持续授权', deny:'已拒绝', revoke_all_grants:'撤销全部持续授权', revoked:'已撤销', expired:'已失效',
   partial:'首单已发出，员工尚未启动', denied:'未获准', allowed:'已允许', accepted:'已接收', committed:'已结束', succeeded:'成功', failed:'失败', outcome_unknown:'结果待核对',
   running:'后台运行', stopped:'已停止', cancelled:'已取消', blocked:'已暂停', error:'错误', warning:'提醒', info:'普通', low:'低', medium:'中', high:'高',
@@ -31,7 +31,7 @@ const labels = {
   cross_endpoint_elevation:'调整外部权限',
 };
 const reviewReasons = {
-  allowed:'代审通过', denied:'判定拦截', skipped:'已跳过', invalid_format:'返回格式无效', truncated:'输出被截断',
+  allowed:'代审通过', denied:'判定拦截', skipped:'已跳过', invalid_format:'返回格式无效', truncated:'仅显示部分输出',
   timeout:'代审超时', low_confidence:'把握不足转人工', same_model:'与执行模型相同', unconfigured:'未配置代审模型', provider_error:'代审接口异常',
 };
 const bytes = n => !Number.isFinite(n) ? '—' : n >= 1024**3 ? (n/1024**3).toFixed(1)+' GB' : Math.round(n/1024**2)+' MB';
@@ -92,17 +92,17 @@ export function OperationsPanel({data}) {
     {status && <p role="status" className="operation-feedback">{status}</p>}
     {(saveError || refreshError) && <p role="alert" className="error">{[saveError,refreshError].filter(Boolean).join(' · ')}</p>}
     {config ? <>
+      <section className="settings-group"><h4 className="row spread">本机运行<button className="text-button" disabled={busy} onClick={load}>刷新</button></h4>
+      <div className="settings-card">
       <SettingsMetrics items={[
         ['主进程内存', bytes(config.rss)], ['可用内存', bytes(config.free), '共 ' + bytes(config.memory)],
         ['可用磁盘', bytes(config.disk)], ['持续授权', grants?.length],
       ]} />
-      <section className="settings-group"><h4 className="row spread">本机运行<button className="text-button" disabled={busy} onClick={load}>刷新</button></h4>
-        <div className="settings-group-body">
         <div className="setting-row"><span><label htmlFor="operation-lightMode">轻量模式</label> <InfoTip label="轻量模式说明" text={`最多同时运行 ${RELAY_LIMITS.lightRuns} 项任务，每项任务最多并行执行 ${RELAY_LIMITS.lightReads} 个读取工具。`} /></span>
           <input id="operation-lightMode" type="checkbox" role="switch" disabled={busy} checked={config.lightMode} onChange={e=>save({lightMode:e.target.checked})}/></div>
       </div></section>
-      <section className="settings-group"><h4>自动代审 <InfoTip label="自动审批裁判模型说明" text="代审只接收本轮要求、操作与目标，不带聊天历史，也不能调用工具。高风险、把握不足或未配置时，由你确认。" /></h4>
-        <div className="settings-group-body">
+      <section className="settings-group"><h4>智能把关 <InfoTip label="自动审批裁判模型说明" text="代审只接收本轮要求、操作与目标，不带聊天历史，也不能调用工具。高风险、把握不足或未配置时，由你确认。" /></h4>
+        <div className="settings-card">
           <div className="setting-row" data-setting-id="review"><span>审批模型 {sameReviewer && <InfoTip label="审批模型与执行模型相同" text="审批模型与员工的执行模型相同。建议配置不同模型，也可继续使用。" />}</span><div className="model-choice">
             <GroupedModelSelect label="自动审批裁判模型" disabled={busy} accounts={data.providerAccounts} value={config.reviewer} onChange={reviewer=>save({reviewer})}/>
             {config.reviewer && <button disabled={busy} className="text-button" onClick={()=>save({reviewer:null})}>停用</button>}
@@ -112,6 +112,7 @@ export function OperationsPanel({data}) {
       </section>
     </> : <div className="row spread"><span>本机信息 · {readStatus(config)}</span>
       <button type="button" className="text-button" disabled={busy} onClick={load}>刷新</button></div>}
+      <section className="settings-group"><h4>授权与审计</h4><div className="settings-card">
       <ActiveGrants grants={grants} project={project} busy={busy} perform={perform} />
       <details className="settings-disclosure">
         <summary data-setting-id="audit"><strong>运行记录 · {rows ? `最近 ${rows.length} 条` : readStatus(rows)}</strong></summary>
@@ -138,6 +139,7 @@ export function OperationsPanel({data}) {
           </div>)}
         </div>
       </details>
+      </div></section>
   </div>;
 }
 
@@ -194,8 +196,9 @@ export function PromptOptimizerSettings({config, accounts, save, busy}) {
   const account = model && accounts.find(row => row.enabled && row.id === model.providerAccountId);
   const unavailable = model && ![...account?.manualModels ?? [], ...account?.discoveredModels ?? []].includes(model.modelId);
   return <section className="settings-group compact-settings" data-setting-id="prompt-optimizer">
-    <h4>优化提示词 <InfoTip label="提示词优化说明" text="仅将草稿、接收人岗位和附件名发给所选模型。自动模式优先用已启用的员工副手，再从默认账户选择快速模型，没有快速模型时沿用默认模型。"/></h4>
-    <div className="settings-group-body">
+    <h4>润色提问 <InfoTip label="提示词优化说明" text="仅将草稿、接收人岗位和附件名发给所选模型。自动模式优先用已启用的员工副手，再从默认账户选择快速模型，没有快速模型时沿用默认模型。"/></h4>
+    <div className="settings-card">
+      <div className="setting-row"><small>选择由哪个模型帮你把草稿改得更清楚。</small></div>
       <div className="setting-row"><span>提示词优化模型</span><div className="model-choice">
         <GroupedModelSelect label="提示词优化模型" inherit inheritLabel="自动选择副手或快速模型"
           accounts={accounts} value={model} disabled={busy}
@@ -222,7 +225,8 @@ export function CompactionSettings({config, accounts, save, busy}) {
   }
   return <section className="settings-group compact-settings" data-setting-id="compaction">
     <h4>会话压缩 <InfoTip label="会话压缩说明" text="按各员工预留输出后的可用窗口计算。先精简较早的只读结果，仍接近上限时把可见对话和工作过程发给压缩模型生成摘要。目标占用是参考范围，原记录会保留。"/></h4>
-    <div className="settings-group-body">
+    <div className="settings-card">
+      <div className="setting-row"><small>对话变长时，自动整理前文，原消息仍会保留。</small></div>
       <label className="setting-row"><span>自动压缩</span>
         <input type="checkbox" role="switch" checked={config.enabled} disabled={busy} onChange={event=>save({compaction:{enabled:event.target.checked}})} />
       </label>
@@ -288,7 +292,8 @@ export function HelperModels({data}) {
   <PromptOptimizerSettings config={config} accounts={data.providerAccounts} save={save} busy={saving || busy} />
   {status && <p className="error" role="alert">{status}</p>}
   <section className="settings-group compact-settings" data-setting-id="helpers"><h4>副手模型 <InfoTip label="副手模型（辅助起草）说明" text="允许员工将复杂问题或只读资料分析拆给副手模型并行处理，不能修改或写入文件。本轮要求和拆分的问题会发给副手模型，可继续复核，按实际调用计入用量。只读员工也可使用。跨公司会话下暂停使用。" /></h4>
-    <div className="settings-group-body">
+    <div className="settings-card">
+      <div className="setting-row"><small>让另一个模型帮员工查资料、打草稿。</small></div>
       <label className="setting-row"><span>启用副手模型</span>
         <input type="checkbox" role="switch" checked={config.helpersEnabled} disabled={saving || busy} onChange={event => save({helpersEnabled:event.target.checked})} />
       </label>

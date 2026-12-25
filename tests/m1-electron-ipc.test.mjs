@@ -132,8 +132,8 @@ test('U-135 · workbench and device edits share a grant without changing other g
     }
     const current = await host.invoke('partner:state');
     assert.equal(current.links.find(link => link.id === hostLink.id).access, access);
-    assert.equal(current.links.find(link => link.id !== hostLink.id).access, 'participate');
-    assert.equal(current.invites[0].access, 'participate');
+    assert.equal(current.links.find(link => link.id !== hostLink.id).access, 'coordinate');
+    assert.equal(current.invites[0].access, 'coordinate');
     await guest.invoke('partner:sync', { id });
     const [remote] = (await guest.invoke('partner:state')).links;
     assert.equal(remote.access, access);
@@ -150,7 +150,7 @@ test('U-135 · workbench and device edits share a grant without changing other g
   await device('coordinate');
   await check('coordinate');
   await workbench(employee, 'participate');
-  await check('participate');
+  await check('coordinate');
 
   const local = await host.invoke('link:createInvite', { kind: 'project_group', projectId, accessLevel: 'read_only' });
   const preview = await host.invoke('link:joinByCode', { inviteCode: local.inviteCode, broughtEmployeeIds: ['steward'] });
@@ -159,7 +159,7 @@ test('U-135 · workbench and device edits share a grant without changing other g
   const joined = (await host.invoke('runtime:bootstrap')).joinedLinks.find(link => link.id === preview.id);
   assert.equal(joined.connectionStatus, 'local_preview');
   assert.equal(joined.accessLevel, 'coordinate');
-  await check('participate');
+  await check('coordinate');
   const group = await host.invoke('partner:updateAccess', { inviteId: invite.id, access: 'read_only' });
   assert.deepEqual(group.links.map(link => link.access), ['read_only', 'read_only']);
   assert.equal(group.invites[0].access, 'read_only');
@@ -308,13 +308,13 @@ test('desktop IPC end-to-end: encrypted key, Office deliverables, Pi stream, app
   assert.equal(readFileSync(join(project.localDir, '核对.txt'), 'utf8'), '完成核对');
   assert.equal((await invoke('approval:listGrants', { projectId: project.id })).length, 1);
   steps.push({ tool: 'read_project_file', args: { relPath: 'deliverables/中文交付.txt' } }, { text: '已阅读本机交付文件' });
-  run = await invoke('chat:send', { projectId: project.id, text: '继续读取' });
+  run = await invoke('chat:send', { projectId: project.id, employeeId:employee.id, text: '继续读取' });
   assert.equal((await finished(runtime, run.runId)).status, 'committed');
   assert.ok(JSON.stringify(observed.at(-1).context).includes('只读文本预览'));
   await invoke('approval:revokeGrant', { grantId: approval.grant.id });
   assert.deepEqual(await invoke('approval:listGrants'), []);
   steps.push({ tool: 'write_project_file', args: { relPath: '复查.txt', text: '重新核对' } }, { text: '重新申请授权' });
-  run = await invoke('chat:send', { projectId: project.id, text: '撤销后再次写入' }); await pendingApproval(runtime);
+  run = await invoke('chat:send', { projectId: project.id, employeeId:employee.id, text: '撤销后再次写入' }); await pendingApproval(runtime);
   pending = (await invoke('runtime:bootstrap')).pendingApprovals; assert.equal(pending.length, 1);
   await invoke('approval:decide', { approvalId: pending[0].id, decision: 'deny' });
   await finished(runtime, run.runId);
@@ -322,7 +322,7 @@ test('desktop IPC end-to-end: encrypted key, Office deliverables, Pi stream, app
   assert.equal(summary.totals.calls, 7); assert.equal(summary.totals.inputTokens, 77); assert.equal(summary.totals.outputTokens, 49);
   assert.equal(summary.byEmployee.find(x => x.employeeId === employee.id).sourceStatus, 'provider_reported'); assert.equal(summary.byProject[0].requestCount, 6);
   for (const type of ['thinking_delta', 'text_delta', 'tool_start', 'tool_end', 'run_status']) assert.ok(events.some(x => x.type === type), type);
-  assert.ok(!JSON.stringify(events).includes(secret)); assert.ok(events.some(x => x.visibilityScope === 'file_read_required'));
+  assert.ok(!JSON.stringify(events).includes(secret)); assert.ok(events.some(x => x.visibilityScope === 'owner_only' && x.type === 'tool_end'));
   await invoke('project:removeMember', { projectId: project.id, employeeId: employee.id });
   await invoke('project:archive', { projectId: project.id });
   await assert.rejects(invoke('project:createDeliverable', { projectId: project.id, relPath: 'after.txt', text: '禁止新写', uploadId: 'after' }), { code: 'project/archived' });
@@ -354,7 +354,7 @@ test('desktop cancellation, provider fallback and persistent preferences, identi
   await configureModel(invoke,'persistent-test-key');
   await invoke('preferences:save', { theme: 'dark', showThinking: true });
   const employee = await invoke('employee:applyTemplate', { templateKey: 'researcher' });
-  assert.equal(employee.role, '资料');
+  assert.equal(employee.role, '资料研究');
   const discovered = await invoke('provider:discoverAccount', { accountId:(await invoke('runtime:bootstrap')).defaultModelConfig.providerAccountId });
   assert.equal(discovered.discovery, 'unavailable'); assert.ok(discovered.account.manualModels.length > 0);
   steps.push({ wait: true }); const run = await invoke('chat:send', { text: '停止测试' });
@@ -412,7 +412,7 @@ test('deleting an employee or dissolving a project still sends owner-only termin
   const project = await invoke('project:create', { includeSteward:true, name:'解散测试' });
   for (const [input, revoke] of [
     [{ employeeId: employee.id }, () => invoke('employee:delete', { employeeId: employee.id })],
-    [{ projectId: project.id }, () => invoke('project:dissolve', { projectId: project.id })],
+    [{ projectId: project.id, employeeId:'steward' }, () => invoke('project:dissolve', { projectId: project.id })],
   ]) {
     let release, started;
     const ready = new Promise(resolve => { started = resolve; }), gate = new Promise(resolve => { release = resolve; });
@@ -540,7 +540,7 @@ test('Batch 1 renderer SSR: folded navigation, compact editor, team tabs and 64p
     import { IntegrationsPanel, UsagePanel } from './apps/desktop/SettingsPanels.jsx';
     import { preview } from './apps/desktop/api.js';
     const props = { data: preview, preferences: preview.preferences, refresh: async () => preview, savePreferences: async () => {}, onClose: () => {} };
-    export const panels = () => [<App />, <Settings {...props} />, <Team {...props} tab="templates" />, <Connections {...props} />, <EmployeeForm {...props} />, <NewProject {...props} />, <ProfileSettings {...props} />, <MeetingSettings {...props} />, <IntegrationsPanel />, <UsagePanel usage={{...preview.usage, byEmployee: ['provider_reported', 'estimated', 'mixed', 'unavailable'].map((sourceStatus, i) => ({ employeeId: String(i), name: '员工', requestCount: 1, totalTokens: i===3 ? null : 0, inputTokens: i===3 ? null : 0, outputTokens: i===3 ? null : 0, sharePct: 0, sourceStatus }))}} />, <CustomSelect label="状态" options={[{value: 'active', label: '在岗'}]} />, <GroupedModelSelect accounts={[]} inherit />, <AvatarPicker value={{ avatarPreset: 'steward', avatarTone: 'indigo' }} />].map(render);
+    export const panels = () => [<App />, <Settings {...props} initialSection="模型与用量" />, <Team {...props} tab="templates" />, <Connections {...props} />, <EmployeeForm {...props} />, <NewProject {...props} />, <ProfileSettings {...props} />, <MeetingSettings {...props} />, <IntegrationsPanel />, <UsagePanel usage={{...preview.usage, byEmployee: ['provider_reported', 'estimated', 'mixed', 'unavailable'].map((sourceStatus, i) => ({ employeeId: String(i), name: '员工', requestCount: 1, totalTokens: i===3 ? null : 0, inputTokens: i===3 ? null : 0, outputTokens: i===3 ? null : 0, sharePct: 0, sourceStatus }))}} />, <CustomSelect label="状态" options={[{value: 'active', label: '在岗'}]} />, <GroupedModelSelect accounts={[]} inherit />, <AvatarPicker value={{ avatarPreset: 'steward', avatarTone: 'indigo' }} />].map(render);
     export const avatars = () => AVATAR_PRESETS.map(([avatarPreset]) => render(<PixelAvatar avatarPreset={avatarPreset} />));
     export const tones = AVATAR_TONES.length; export const inspect = inspectInvite;
   `, resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'jsx' }, jsx: 'automatic', bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external' });
@@ -549,22 +549,26 @@ test('Batch 1 renderer SSR: folded navigation, compact editor, team tabs and 64p
   const panels = module.exports.panels();
   const [app, settings, team, connections, employee, project, profile, meetings, integrations, usage, select, models, picker] = panels;
   for (const panel of panels) assert.doesNotMatch(panel, /<select|Bot|\bDS\b|部门|标签|unavailable|provider_reported|estimated|DeepSeek Harness/);
-  for (const label of ['消息', '团队', '联结', '新建项目群', '设置', '配置模型', '群聊', '私聊']) assert.ok(app.includes(label), label);
+  for (const label of ['消息', '工作台', '团队', '外部协作', '新建项目群', '设置', '配置模型', '群聊', '私聊']) assert.ok(app.includes(label), label);
   assert.match(app, /aria-label="展开对话详情" aria-expanded="false"/);
-  for (const label of ['模型与引擎', '会议与语音', '记忆知识库', 'MCP 与工具权限', '用量统计', '通用与关于', '全局默认模型', '添加供应商']) assert.ok(settings.includes(label), label);
-  assert.doesNotMatch(settings, /外部 IM|暂未开放/);
+  for (const label of ['个人资料', '模型与用量', '外部协作', '>高级<', 'MCP 与工具权限', '运行与操作记录', '公司与迁移', '手机伴侣', '网络与更新源', '用量统计', '通用与更新', '全局默认模型', '添加平台']) assert.ok(settings.includes(label), label);
+  assert.doesNotMatch(settings, /外部 IM|暂未开放|会议与语音|记忆知识库|返回设置/);
   assert.match(settings, /modal-body/); assert.match(settings, /关闭设置/);
-  assert.match(settings, /provider-protocol/);
+  assert.doesNotMatch(settings, /provider-protocol|model-count|压缩触发比例|副手模型/);
   assert.match(settings, /aria-haspopup="dialog"/);
   assert.doesNotMatch(settings, /account-config|provider-modal|type="password"/);
-  assert.match(team, /岗位模板库/); assert.equal((team.match(/>聘用</g) ?? []).length, 50);
+  assert.match(team, /岗位模板库/); assert.equal((team.match(/>一键聘用</g) ?? []).length, 16);
+  const examples = [...team.matchAll(/这样吩咐它「([^」]+)」/g)].map(match => match[1]);
+  assert.equal(examples.length, 16);
+  assert.equal(new Set(examples).size, 16);
+  for (const name of ['文案与公文策划', '数据与表格分析', '项目统筹']) assert.ok(project.includes(name + ' · 聘用并加入'), name);
   for (const picker of [team, employee]) {
     assert.match(picker, /type="search" aria-label="搜索岗位模板"/);
-    assert.match(picker, /aria-pressed="true">全部 <small>\(50\)<\/small>/);
-    assert.match(picker, /未来生态 <small>\(5\)<\/small>/);
+    assert.match(picker, /aria-pressed="true">全部 <small>\(16\)<\/small>/);
+    assert.match(picker, /职能与商务 <small>\(4\)<\/small>/);
   }
-  assert.match(connections,/加入联结/);
-  assert.doesNotMatch(connections,/已加入的联结|已邀请加入的联结|搜索联结|联结状态/);
+  assert.match(connections,/接受邀请/);
+  assert.doesNotMatch(connections,/已加入的协作|已发出的邀请|搜索协作|连接状态/);
   assert.doesNotMatch(connections, /Ed25519/);
   for (const label of ['选择起点', '从岗位模板快速创建', '自定义新岗位']) assert.ok(employee.includes(label), label);
   assert.doesNotMatch(connections, /发起联结/);
@@ -574,11 +578,11 @@ test('Batch 1 renderer SSR: folded navigation, compact editor, team tabs and 64p
   assert.match(employee, /modal-body/);
   assert.match(project, /添加员工（可选）/);
   assert.doesNotMatch(project, /<input[^>]*name="includeSteward"[^>]*checked/);
-  assert.match(project, /工作区目录/); assert.match(project, /name="workspaceDir"/); assert.match(project, /选择文件夹/); assert.doesNotMatch(project, /自定义目录|自动创建目录/);
+  assert.match(project, /项目文件夹/); assert.match(project, /name="workspaceDir"/); assert.match(project, /选择文件夹/); assert.doesNotMatch(project, /自定义目录|自动创建目录/);
   assert.match(profile, /个人资料/); assert.match(profile, /称呼/);
   assert.match(meetings, /会议纪要格式.*一、会议摘要[\s\S]*二、重点内容[\s\S]*恢复默认/); assert.equal((integrations.match(/暂未开放/g) ?? []).length, 3);
   assert.doesNotMatch(integrations, /<button|<input/);
-  for (const label of ['总 Token', '输入', '输出', '缓存', '请求数', '每日活跃', '用量分布', '按员工', '按模型', '供应商实报', '本地估算', '混合计量', '暂无计量']) assert.ok(usage.includes(label), label);
+  for (const label of ['总字数额度', '输入', '输出', '缓存', '请求数', '每日活跃', '用量分布', '按员工', '按模型', '供应商实报', '本地估算', '混合计量', '暂无计量']) assert.ok(usage.includes(label), label);
   assert.equal((usage.match(/class="heat-cell /g) ?? []).length, 51 * 7 + (new Date().getDay() + 6) % 7 + 1); assert.match(usage, /暂无用量/);
   assert.match(select, /role="combobox"/); assert.match(models, /跟随全局默认/);
   assert.equal((picker.match(/class="pixel-avatar/g) ?? []).length, 11);
@@ -702,6 +706,98 @@ test('approval:decide approve_once attaches roomId/runId, resumes original emplo
   assert.ok(events.some(e => e.type === 'activity' && e.phase === 'using_tool' && e.runId === run.runId));
 });
 
+test('Phase 1 · 普通发言、纯图、引用、全群通知和转发都无需模型，显式点名只启动对应员工', async t => {
+  const {invoke,runtime,observed} = await setup(t);
+  const writer = await invoke('employee:create',{name:'文案',role:'编辑'});
+  const {id:projectId} = await invoke('project:create',{name:'讨论',memberIds:['steward',writer.id]});
+  const send = input => invoke('chat:send',{projectId,...input});
+  const {message:first} = await send({text:'普通聊天'});
+  assert.equal(first.visibilityScope,'room_public');
+  const image = await invoke('chat:stageImageBytes',{projectId,name:'图片.png',mime:'image/png',
+    dataBase64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jTioAAAAASUVORK5CYII='});
+  const photo = {text:'',triggerMessageId:'plain-photo',attachments:[{id:image.id}]};
+  const {message:sent} = await send(photo);
+  assert.equal(sent.visibilityScope,'room_public');
+  assert.equal(sent.attachments[0].id,image.id);
+  assert.equal((await send(photo)).message.messageId,sent.messageId);
+  await assert.rejects(send({...photo,text:'换个标题'}),{code:'message/trigger-conflict'});
+  const reply = await send({text:'收到',replyTo:{messageId:first.messageId,excerpt:'伪造内容'}});
+  assert.equal(reply.message.replyTo.excerpt,'普通聊天');
+  const broadcast = await send({text:'@所有人 请留意',employeeIds:['steward',writer.id]});
+  assert.equal(broadcast.runId,undefined);
+  const empty = await invoke('project:create',{name:'暂未加员工'});
+  const forwarded = await invoke('chat:forward',{sourceConversationId:projectId,targetConversationId:empty.id,
+    messageIds:[first.messageId],note:'@文案 仅转发'});
+  assert.equal(forwarded.message.forwarded,true);
+  assert.equal(runtime.workspaceStore.listMessages(projectId).length,4);
+  assert.equal(observed.length,0);
+  await configureModel(invoke,'test-example-key');
+  const run = await send({text:'@所有人 @文案 请校对',employeeIds:['steward',writer.id],replyTo:{messageId:first.messageId}});
+  assert.equal((await finished(runtime,run.runId)).employeePrincipalId,'local:'+writer.id);
+  assert.equal(observed.length,1);
+});
+
+test('Phase 1 · 本机项目码双向附件、引用派单、禁下载和只读撤权使用真实 IPC 与独立缓存身份',async t=>{
+  const {invoke,runtime,dataDir,observed} = await setup(t);
+  const store = runtime.workspaceStore;
+  const {id:projectId} = await invoke('project:create',{name:'联结预览',includeSteward:true});
+  const invite = store.createInvite({kind:'project_group',projectId},DESKTOP_ACTOR);
+  const {roomId} = await invoke('link:joinByCode',{inviteCode:invite.inviteCode});
+  const send = (projectId,fields) => invoke('chat:send',{projectId,text:'',...fields});
+  const image = await invoke('chat:stageImageBytes',{projectId,name:'现场.png',mime:'image/png',
+    dataBase64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jTioAAAAASUVORK5CYII='});
+  await send(projectId,{attachments:[{id:image.id}]});
+  const copy = store.listMessages(roomId).at(-1);
+  const attachmentId = copy.attachments[0].id;
+  assert.notEqual(attachmentId,image.id);
+  assert.match((await invoke('attachment:readPreview',{roomId,attachmentId})).dataUrl,/^data:image[/]png/);
+  await invoke('project:setExternalDownload',{projectId,allowExternalDownload:false});
+  await assert.rejects(invoke('attachment:readPreview',{roomId,attachmentId}),{code:'auth/file-access-denied'});
+  const restricted = (await invoke('chat:listMessages',{projectId:roomId,messageId:copy.messageId}))[0];
+  assert.equal(restricted.attachments[0].transferStatus,'restricted');
+  assert.equal(restricted.attachments[0].name,'现场.png');
+  const search = await invoke('chat:search',{roomId,query:'现场',filter:'file',paged:true});
+  assert.equal(search.results[0].attachments[0].transferStatus,'restricted');
+  await assert.rejects(send(roomId,{attachments:[{id:attachmentId}]}),{code:'auth/file-access-denied'});
+  await send(projectId,{text:'禁用期间收到',attachments:[{id:image.id}]});
+  const pending = store.listMessages(roomId).at(-1);
+  assert.equal(pending.attachments[0].transferStatus,'restricted');
+  assert.equal(pending.localMirrorSource,undefined);
+  await invoke('project:setExternalDownload',{projectId,allowExternalDownload:true});
+  const restored = store.getMessage(pending.messageId).attachments[0];
+  assert.equal(restored.kind,'image');
+  assert.match((await invoke('attachment:readPreview',{roomId,attachmentId:restored.id})).dataUrl,/^data:image[/]png/);
+  await invoke('project:setExternalDownload',{projectId,allowExternalDownload:false});
+  const path = join(dataDir,'报价.txt');
+  writeFileSync(path,'报价 100');
+  const attachment = await invoke('chat:stageAttachment',{projectId:roomId,path});
+  await send(roomId,{attachments:[{id:attachment.id}]});
+  const incoming = store.listMessages(projectId).at(-1);
+  assert.equal(incoming.visibilityScope,'room_public');
+  assert.equal(incoming.attachments[0].name,'报价.txt');
+  assert.notEqual(incoming.attachments[0].id,attachment.id);
+  assert.equal(runtime.attachments.readBytes(projectId,incoming.attachments[0].id,DESKTOP_ACTOR).data.toString(),'报价 100');
+  assert.equal(observed.length,0);
+  await configureModel(invoke,'test-example-key');
+  const target = store.getProject(roomId).members.find(m=>m.assignable).principalId;
+  const all = await send(roomId,{text:'@所有人 请留意',remoteEmployeeIds:[target]});
+  assert.equal(all.assigned,undefined);
+  assert.equal(observed.length,0);
+  const request = {text:'@默认管家 查报价',remoteEmployeeIds:[target],replyTo:{messageId:copy.messageId},
+    attachments:[{id:attachment.id}],triggerMessageId:'0235f365-1199-4651-a713-a9f561fdd8c1'};
+  const assigned = await send(roomId,request);
+  assert.equal((await finished(runtime,assigned.assigned.runIds[0])).status,'committed');
+  assert.equal(assigned.message.replyTo.messageId,copy.messageId);
+  assert.equal(assigned.message.replyTo.excerpt,'现场.png');
+  assert.match(JSON.stringify(observed[0].context),/报价.txt/);
+  await send(roomId,request);
+  assert.equal(observed.length,1);
+  await invoke('link:updateInviteGrant',{linkId:invite.id,accessLevel:'read_only'});
+  await assert.rejects(invoke('chat:stageAttachment',{projectId:roomId,path}),{code:'auth/chat-denied'});
+  await assert.rejects(send(roomId,{attachments:[{id:attachment.id}]}),{code:'auth/chat-denied'});
+  await assert.rejects(send(roomId,request),{code:'auth/chat-denied'});
+});
+
 test('forward resolves visible originals in room order and blocks restricted, unverified and indirect external shares', async t => {
   const { invoke, runtime } = await setup(t);
   const store = runtime.workspaceStore, owner = DESKTOP_ACTOR;
@@ -745,7 +841,8 @@ test('forward resolves visible originals in room order and blocks restricted, un
   await forward({ targetConversationId: dmRoomId, note:' 请确认时间 ' });
   assert.equal(store.listMessages(dmRoomId)[0].text, '附言：请确认时间\n\n我：\n会议时间');
   const forwarded = await forward({});
-  await finished(runtime, forwarded.runId);
+  assert.equal(forwarded.runId,undefined);
+  assert.equal(forwarded.message.forwarded,true);
   assert.equal(store.listMessages(target.id)[0].text, '我：\n会议时间');
   await invoke('project:archive', { projectId: target.id });
   await assert.rejects(forward({}), { code: 'chat/forward-denied' });

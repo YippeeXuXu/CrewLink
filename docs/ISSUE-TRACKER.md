@@ -1929,7 +1929,7 @@ node --test --test-concurrency=2 tests/{u136-*,u206-delegation,u207-*,wave3-sett
 
 ### 公开范围与复查
 
-首页合并长文和架构图。站点与桌面均使用 [Apache-2.0](../LICENSE)，两份许可证逐字节一致。附录填入项目署名，恢复标准占位符后与 Apache 2.0 标准模板一致。包清单与锁文件声明一致，依赖版本、下载地址和完整性值未变。旧版迁移来源、第三方依赖和模型分发另见[资产记录](./ASSET-PROVENANCE.md)，原贡献者的再授权依据仍需逐项核实。
+首页合并长文和架构图。站点与桌面现按 #7 统一使用 [MIT](../LICENSE)，两份许可证逐字节一致。包清单与锁文件声明一致，依赖版本、下载地址和完整性值未变。旧版迁移来源、第三方依赖和模型分发另见[资产记录](./ASSET-PROVENANCE.md)，原贡献者的再授权依据仍需逐项核实。
 
 **公开候选共 533 个文件。** 以工作区内容为准，从 536 个已跟踪文件排除 9 个本地文件，再加本次 6 个新文件。检查文件名、文本、转义和网址编码、疑似凭据及高熵字符串、站点配置样例、模板包和三份图标的可读元数据。真实个人路径、已知客户或业务标识、个人邮箱、私人域名与服务器地址、SSH 别名和真实凭据均未发现。保留上游公开地址、回环与地址边界测试、虚构账号和安全测试中的合成值。此范围不含 Git 历史、旧发布包或排除项。
 
@@ -2159,3 +2159,113 @@ CREWLINK_DATA_DIR="$(mktemp -d)" npm run build:hot-update -- --prepare --target 
 本轮 Mac 包 3,835,432 字节，SHA-256 为 `3cc7c162b798663db7462b559c2527f62c00e3f31f9ee8c0f027e72a7e55664c`。包内版本 1.0.2，底座 `v1-darwin-arm64-electron-45.6.1-7e40e0e30d2d249c861ffd7a`。重新编译会产生新的摘要。Windows x64 须使用相同源码在目标平台编译。未签名、发布、覆盖安装或更改日常资料。
 
 **最终全量**　`npm test` 共 1,276 项，1,207 通过、69 失败，跳过和取消均为 0。回环监听 EPERM 35、Iroh 套接字绑定 17、依赖原生直连的桌面 IPC 2、业务网络 2、文档 Worker 6、命令和系统沙箱 7。单独记录异常并原样抛出，复现了 Office 和群附件测试中的 `doc/rss-unavailable`。最小复现为 `/bin/ps -o rss= -p $$`、`sandbox-exec -p '(version 1) (allow default)' /usr/bin/true` 及 `node -e 'require("node:net").createServer().listen(0,"127.0.0.1",function(){this.close()})'`。Swift 模块缓存放入临时目录后原生采集器通过。宿主机复跑全量、原生直连与中继探针，分别执行 U-201 和 Wave B 实窗检查，最后用不同网络两端确认双方可见、无重复、撤权生效。
+
+## <a id="u216"></a>U-216 · v1.1.0 Phase 1 群聊、权限与直连附件（2026-12-25）
+
+**登记 · P0**　关联 U-210、U-213。项目群的普通回复随文件读取和邀请码分裂，直连丢附件，普通聊天可能误派单。验收覆盖读文件后的公开回复、跨邀请码互见、双向图片与文档及交付文件、两档权限与旧值、入群历史、禁下载和撤权、显式点名才派单。保留私人消息、路径、凭据、过程和群外文件隔离。设置及办公 IM 布局留到 Phase 2。
+
+### U-216 实现与复测
+
+- 普通群消息、上传、员工读项目文件后的总结、接力与汇总写入 `room_public`。不重写历史受限记录。项目码以同一项目为转发范围，其他伙伴及随行员工的群内别名可提及，不增加远端执行权。只有明确的员工目标启动工作。外部交办使用实时项目权限，读写与交付不继承本机命令、凭据和群外目录能力。
+- 默认角色、旧授权、历史三选一、下载开关、附件协议和 Phase 2 接口见[项目直连](./M3-PARTNERS.md#v110-phase-1-对接约定)。独立复核发现原件撤权后旧 ID 可重用、部分未标注的密钥和登录态可能外发，已修正并复测。禁下载时保留文件名，恢复授权后重新取件。同机预览补测了关闭期间收到的非历史文件原位恢复。
+- 复测时为每轮新建临时 `CREWLINK_DATA_DIR`。同机预览补取调整后再次运行以下命令，18 份套件 334/334 通过，覆盖实际握手、双方独立 SQLite 和文件缓存、不同邀请码三端互见、只读/撤权、无模型发言与图片、引用/转发/提醒、文件校验和慢读期间文字收发。内存端点只替换原生网络套接字，结果与全量单列。
+
+```sh
+export CREWLINK_DATA_DIR="$(mktemp -d)"
+node --import ./tests/helpers/partner-memory.mjs --test --test-concurrency=2 tests/{partner-direct,u210-direct,u210-ipc,u210-history-store,u210-chat,u210-desktop,m1-electron-ipc,m1-runtime-security,m1-file-gateway,v2-wave1-runtime,m22-employee-permissions,u206-delegation,knowledge-context,wave2-chat-flow,wave2-chat,project-refinement-render,desktop-batch1-render,profile-spaces}.test.mjs
+```
+
+- Node 24.16.0、macOS arm64。CSS Token、导入检查（408 个源文件）、渲染构建通过。最后一次全量 `npm test` 在同机预览补取调整前运行，1,277 项中 1,206 通过、71 失败、无跳过和取消。失败包括回环监听 EPERM 35、Iroh 绑定 18、依赖原生联结的桌面 IPC 2、业务网络 2、命令及系统沙箱 7、文档 Worker 及格式提取 6、v2 运行时测试进程 1。最后一项的系统诊断显示 `iroh.darwin-arm64.node` 线程 SIGBUS，原生单跑 `node --test tests/v2-wave1-runtime.test.mjs` 24/24 通过，未确定并发崩溃根因。未将单跑或内存端点计入全量通过数。
+- 沙箱最小复现为 `node -e 'require("node:net").createServer().listen(0,"127.0.0.1",function(){this.close()})'`、`/bin/ps -o rss= -p $$`、`sandbox-exec -p '(version 1) (allow default)' /usr/bin/true`，均因权限被拒。未放宽 Worker、目录和系统沙箱限制。原生回环、实体双机跨网、真实桌面窗口及安装升级未验。
+
+## <a id="u217"></a>U-217 · v1.1.0 Phase 2 办公导航与群聊（2026-12-25）
+
+**登记 · P0**　关联 U-216、U-210、U-211。办公功能混入设置，群聊的权限提示和文件操作干扰阅读。验收五项设置及高级子页、四项主导航与五项功能迁移、群聊菜单和附件状态、群详情三个页签，核对亮暗与 480px WebKit 截图、前端门禁及 Mac 未签名预构建摘要。
+
+### U-217 实现与复测
+
+- 一级设置只留个人资料、模型与用量、通用与更新、外部协作、高级设置。高级子页可返回，网络与自定义更新源集中在同一项。按本机名片在渲染端保存邀请预填值，复用现有邀请接口，不修改已发授权。工作台三页、团队三页和命令跳转保留原能力，岗位模板库、负载与复盘从 AI 员工进入。
+- 群成员、群文件、群设置分开。群设置按两档角色管理，禁止外部下载沿用反向写入。右键单条转发沿用原转发规则，附件仅转发名称。图片放大、文件打开、版本核对与下载使用原接口，三种未就绪状态不提供打开、预览或下载。
+- 使用新建临时资料运行下列 13 份定向套件，217/217 通过，失败、取消、跳过均为 0。内存端点仅替换 Iroh 网络套接字。三项门禁各运行一次，CSS 检查 78 个 JS/JSX 文件、10 个不同设置图标、原生 select 为 0，字号 12/13/14/17/20，圆角 6/8/10/14/18/999，亮暗与跟随系统对比度通过。导入检查 408 个源文件，渲染构建 136 个模块通过。
+
+```sh
+export CREWLINK_DATA_DIR="$(mktemp -d)"
+node --import ./tests/helpers/partner-memory.mjs --test --test-concurrency=2 tests/{wave3-settings,desktop-batch1-render,wave2-chat,design-system,project-refinement-render,u210-chat,u210-desktop,wave3-commands,settings-render,u163-prompt-optimizer,schedules-panel,m1-electron-ipc,wave2-chat-flow}.test.mjs
+```
+
+- 离屏 WebKit 使用真实 App、样式与脱敏模拟 IPC，亮暗主题各测 1280×860、480×860。连续点击五项设置、五项高级工具和两组办公页签，群聊核对图片放大、文件操作参数、三种状态、右键菜单与转发取消。门禁后仅修正了转发弹窗高度和热力图月份断点，单独补拍两处，确认目标列表和确认按钮可见、月份无重叠。保留[改前及最终截图与操作记录](../dist/phase2-webkit/)、[问题图](../dist/phase2-webkit/diagnostics/)及[复验记录](../dist/phase2-webkit/recheck/)。未重复运行门禁或全量测试，未实测 Electron 窗口、跨网双机、实际外发及安装。
+- 最终源码经 `npm run build:hot-update -- --prepare --target darwin-arm64 --out-dir dist/hot-update-prepared/1.1.0` 独立构建，未签名包 3,905,574 字节，内置解包及版本、平台校验通过，`shasum -a 256 -c` 返回 OK。SHA-256 为 `539793e64bd249aca8c23962f48fb2f6a37c5015c6ccc120ba991b4c54ce8afc`。
+
+## <a id="u218"></a>U-218 · 设置分组与全宽页面对齐（2026-12-25）
+
+**登记 · P1**　关联私仓 #1、U-217。设置表单密度混杂，个人资料单独占页，高级配置多一次跳转。三个主视图切换时标题和正文漂移，定时任务操作掉到第二行。验收按[六套结构原语](./DESIGN-SYSTEM.md#ui-contracts)逐项核对八栏、账号编辑、搜索和旧入口，亮色 1280px、暗色 480px WebKit 连续切页测得标题与正文锚点差值均须为 0px，复核前端门禁、定向测试及 1.1.0 Mac 未签名业务包。
+
+### U-218 实现与复测
+
+- 搜索框下设账号卡，三项常规与五项高级均可直达。默认打开模型与用量。依次切换八栏、滚到底、搜索 MCP / 模型 / 会话压缩 / 个人资料，从账号卡、搜索和命令打开编辑器，核对焦点、头像和中文称呼保存。首轮发现弹窗裁切和 3px 设置标题横移，修复后弹窗高 191px，头像、称呼和输入框完整可见。八栏标题左上角固定在亮色 (397,146)、暗色 (21,376)，卡宽 680/432px，圆角 14px、边框 1px、分组标题 12px，最小行高 48px，下拉与数字框实测最大宽度 220/68px。
+- 离屏 WebKit 605.1.15，实际 App 和生产样式，脱敏模拟 IPC。在亮色 1280×860、暗色 480×860 各连续切换工作台、团队、外部协作及九个页签，各 12 次。以视口左上角为原点，h1 和首个可见内容块分别固定在亮色 (248,14)/(248,72)、暗色 (92,14)/(92,72)。两轴极差均为 0px，顶栏 56px，分段器间距 16px。[实测坐标](../dist/issue1-webkit/anchors.json)和[截图及原始记录](../dist/issue1-webkit/)含改前、诊断与最终 16 张截图。
+- 新建临时 CREWLINK_DATA_DIR，依次运行 `npm run check:css-tokens`、`npm run check:imports`、`npm run build:renderer` 均通过。导航 8 个图标加 1 个编辑图标，原生 select 为 0。运行 `node --import ./tests/helpers/partner-memory.mjs --test --test-concurrency=2 tests/{wave3-settings,wave3-commands,settings-render,design-system,desktop-batch1-render,schedules-panel,m1-electron-ipc}.test.mjs`，100/100 通过，无取消、跳过或待办。测试辅助仅替换 Iroh 网络套接字。
+- 按 U-217 的 prepare 命令重编 Mac 1.1.0 未签名业务包，3,908,991 字节，内置解包、版本、平台、`gzip -t` 和 `shasum -a 256 -c` 均通过。SHA-256 为 `eefc78b563edc52e7206bedaa8d70698692beadac18242a79d8350ed8403f8d4`。未跑全量测试、Electron 实窗、安装升级或真实跨设备联调，私仓 #1 保持开放。
+
+## <a id="u219"></a>U-219 · 常用平台一键接入与常规页面简化（2026-12-25）
+
+**登记 · 私仓 #2，Wave A**　首次接入和添加平台需要理解协议与模型配置，版本恢复、压缩参数、设备编号、离线索引和定时表达式干扰日常操作。验收要求两处均可选品牌、填一个 API Key，验证成功后保存为默认并回到管家。五类技术功能保留在高级入口，常规区按 #2 清理术语，复核搜索与旧入口、亮暗 WebKit、三页锚点、三项前端门禁及定向测试。
+
+### U-219 实施与复测
+
+- 默认管家和「模型与用量 → 添加平台」共用七品牌表单。选品牌并粘贴一个 API Key，连接测试成功后保存并设为默认，管家跟随默认模型。变更服务地址或接入方式清空密钥。未新增 IPC 标识，新增兼容平台沿用 `custom`。常规页保留日常操作，运行与操作记录管理压缩、副手、润色规则、平台详情、离线搜索及版本恢复，网络与更新源管理名片和节点。定时编辑保留工作日、周、月和高级表达式。
+- 隔离资料下三项前端门禁各一次均通过，未改检查脚本。生产构建离屏 WebKit 605.1.15 使用模拟 IPC 与合成数据，1280×860 亮暗、480×860 暗色各 16 项通过。首次接入通义千问，从团队进入设置添加 Claude，均回到管家。复制邀请、压缩比例 80→79、副手开关、设备复制、索引刷新、回退待重启及自定义定时保存有模拟回执。三页相对主区标题 (28,14)、正文 (28,72)，两轴极差均为 0px。常规区 8 个场景未见指定词和技术数据。源码中旧词仅作设置搜索别名和更新错误转换。见[截图与核查记录](../dist/issue2-webkit/verification.json)。
+- [19 个文件定向测试](../dist/issue2-webkit/targeted.log)首轮 288/289 通过，0 跳过。U-211 仍以旧栏目定位回退，更新断言后[单例复核](../dist/issue2-webkit/U-211-recheck.log)通过搜索和回退调用，发现重启按钮和状态文字顺序变化。已按实际分组行修正断言并与本次渲染 HTML、三组 WebKit 回执核对，未再执行测试，不计入全绿。未跑全量测试、真实平台付费请求、Electron 实窗、跨机联调或真实版本回退。私仓 #2 保持开放。
+
+<details>
+<summary>U-219 改动文件清单（55 个）</summary>
+
+- `apps/desktop/`　`App.jsx`、`BusinessApps.jsx`、`BusinessBoard.jsx`、`ChatPane.jsx`、`ChatParts.jsx`、`Connections.jsx`、`EmployeeForm.jsx`、`EmployeePermissions.jsx`、`ExchangePanel.jsx`、`ImageStudio.jsx`、`KnowledgeConversation.jsx`、`KnowledgePanel.jsx`、`MeetingSettings.jsx`、`ModelSettings.jsx`、`OperationsPanel.jsx`、`PartnerPanel.jsx`、`PersonDetail.jsx`、`Retrospective.jsx`、`SchedulesPanel.jsx`、`Settings.jsx`、`StewardSetup.jsx`、`TeamBatch.jsx`、`UsagePanel.jsx`、`Workbench.jsx`、`meeting-captions.js`、`presentation.js`、`settings-search.js`、`styles.css`、`ui.jsx`
+- `docs/`　`DESIGN-SYSTEM.md`、`ISSUE-TRACKER.md`
+- `electron/`　`main.mjs`
+- `packages/runtime/`　`employee-batch.mjs`、`operation-review.mjs`、`team-setup.mjs`
+- `packages/shared/`　`employee-permissions.js`、`model-reasoning.js`、`schedule.js`
+- `tests/`　`batch23-controls.test.mjs`、`batch23-usage.test.mjs`、`design-system.test.mjs`、`desktop-batch1-render.test.mjs`、`desktop-batch2.test.mjs`、`employee-refinement-render.test.mjs`、`m1-electron-ipc.test.mjs`、`provider-review.test.mjs`、`schedules-panel.test.mjs`、`settings-render.test.mjs`、`settings-wave2.test.mjs`、`steward-team.test.mjs`、`u163-prompt-optimizer.test.mjs`、`wave2-chat-flow.test.mjs`、`wave2-chat.test.mjs`、`wave3-commands.test.mjs`、`wave3-settings.test.mjs`
+
+</details>
+
+## <a id="u220"></a>U-220 · 首次接入与办公快捷操作（2026-12-25）
+
+**登记 · P1**　私仓 #3，接续 U-218、U-219。初次接入后缺少具体工作入口，空群与定时任务需要自行摸索，模型错误提示很快消失。验收三步引导跳过持久化、本地迎新与首单、群成员和定时模板、输入栏收纳、模型错误自助修复，以及亮暗 WebKit 和未签名 Mac 业务包。
+
+### U-220 实施与复测
+
+- 三步欢迎卡在默认管家空会话中展示，跳过或完成后本机记忆。迎新及三条例句在本地渲染，点例句追加到草稿，发送才交办。空群和建群优先复用在职员工，缺少岗位时明确标注「聘用并加入」。工作台模板默认发给管家，群内用本群执行人，按本地时间每日 09:00、周五 17:00、周一 09:00 执行，错过跳过。
+- 隔离资料下 CSS、导入、渲染构建各执行一次并通过。[定向测试](../dist/issue3-webkit/targeted.log)运行 wave2-chat、wave2-chat-flow、desktop-batch1-render、schedules-panel、settings-render、wave3-settings、design-system，共 153/153，零跳过。未运行全量。
+- 系统 WebKit 离屏 WebView 加载生产模式打包的前端，模拟 IPC 和合成数据。最后一轮关闭离屏动画，亮暗 1280×860、暗 480×860 各 20/21。欢迎切换与跳过回访、模拟连通和示例发送、拖入表格、空群加人、岗位聘用预填、定时创建、更多工具和错误修复入口均有操作记录。新建项目群的选人展开和路径折叠 DOM 状态正确，但[改前](../dist/issue3-webkit/before-light-1280-group.png)及[改后](../dist/issue3-webkit/light-1280-group.png)弹窗均只见标题，点击项目文件夹说明后 aria-expanded 仍为 false。两轮未通过，按预算熔断，保留[失败截图](../dist/issue3-webkit/light-1280-diagnostic-folder-tip.png)及[操作记录](../dist/issue3-webkit/light-1280.jsonl)。未验证 Electron 实窗、真实密钥、定时到点执行或新用户三分钟目标。
+- 按 U-217 的 prepare 命令重编 Mac 1.1.0 未签名业务包，3,924,872 字节。内置解包、平台与版本检查、gzip -t、shasum -a 256 -c 通过。SHA-256 为 9607c71c1040d744cb690e361a9b908a91b49e2a3abe76f0c3b529d0287d5e0b。未签名、安装或发布。私仓 #3 保持开放。
+
+## <a id="u221"></a>U-221 · 聊天、会话侧栏、岗位与技能目录、项目设置（2026-12-25）
+
+**登记**　私仓 #4。姓名挤在头像下、路径色块抢眼，私聊展开时会话宽度不稳，目录和项目设置混入技术信息。按设计系统四套原语验收双主题消息与文件、私聊溢出切换行宽差 0px、两至三列目录与单行分类、四组项目设置及旧背景无损保存。保留权限和安全策略。
+
+### U-221 实施与复测
+
+- 先更新四套结构原语，再调整消息行、文件卡、会话滚动面、岗位和技能目录、四组项目表单。常规设置对未配置或不支持调节的模型隐藏无效项，折叠快捷键，去掉重复的站点名称与群权限前缀。保留外部授权、下载放开和解散确认。
+- 使用隔离资料，CSS Token、导入、渲染构建各一次通过。[定向测试](../dist/issue4-webkit/targeted.log)覆盖 wave2-chat、desktop-batch1-render、project-refinement-render、design-system、wave3-settings、settings-render、chat-match、employee-refinement-render、desktop-batch2，144/144，零跳过。临时 SQLite 放入旧 background，改名、修改约定、重开和清空均符合预期，原只读上限、禁用代审与收口配置未变。两个旧文本字段各限 64,000 字符，合并编辑超长时按空行无损拆分，无法拆分时提示并保留输入。
+- [离屏 WebKit 证据](../dist/issue4-webkit/)含亮暗改前 10 张、改后 30 张和各组原始 JSONL。系统 WKWebView 启动失败，使用进程内 WebView 605.1.15 载入生产模式打包的 App 与样式，模拟 IPC 和合成数据，禁用弹窗进场动画。连续进入聊天、团队的岗位模板库与技能、消息的群设置。四条消息头像与姓名顶边相同，气泡上缘距姓名底边 4px，文件卡独立，路径无蓝底。50 个岗位与 26 项技能分类各一行，1280、860、480px 下依次为 3、2、1 列。项目设置四组可见，说明包含原目标及背景。
+- 保持同一置顶群，用私聊按钮收起再展开，对比同一行 getBoundingClientRect().width。1280×860 亮暗改前 181 → 187 → 181px，改后 181 → 181 → 181px，滚动区 clientHeight 507px，scrollHeight 1568 → 507 → 1568px。860×860 和 480×860 的折叠侧栏均为 41 → 41 → 41px。全部改后样本原始差值 0px。
+- 未跑全量、Electron 实窗、Windows 或真实外部连接，未发布。
+
+## <a id="u222"></a>U-222 · 精简办公岗位与默认沟通规则（2026-12-25）
+
+**登记**　私仓 #5。原目录相近岗位过多，按岗位关键词生成的吩咐容易重复，默认规则冗长。验收 5 类 16 岗各有可直接使用的示例，模板筛选、命令搜索、推荐和组队聘用一致。新库默认启用四条办公规则，保留手写、停用、员工资料与本地覆写。按本波次预算各跑一次三项门禁与相关定向测试。
+
+**续跑复测**　保留第 17 版 5 类 16 岗。模板卡和聘用后的首句按岗位 ID 取示例，筛选与命令搜索支持 ID、名称和示例。新群推荐文案、数据、统筹，优先复用在岗同事。用隔离资料从管家读取目录，组建含 15 个非管家岗位的项目群，复用 1 人、新聘 14 人，重启逐人核对绑定、工作说明和示例。新库默认启用四条规则，验证手写、停用、恢复默认及实际请求只注入一次。现有用户的员工说明未批量同步。
+
+**门禁与限制**　Node 24.16.0，临时 CREWLINK_DATA_DIR。依次执行 check:css-tokens、check:imports、build:renderer 通过（78 个界面文件、408 个源文件、136 个构建模块）。node --test --test-concurrency=2 跑 20 个相关套件 168/180，另在混合套件定向验证 21/21、7/7。合计原生 196/208，0 跳过、0 取消。team-desktop、team-server、memory-cached-recall、semantic-recall 共 12 项均在监听时报 listen EPERM，最小复现为 `node -e 'require("node:net").createServer().listen(0,"127.0.0.1",function(){this.close()})'`。临时用 Node duplexPair 连接 HTTP 客户端与服务端，原 12 项补测 12/12，通过数单列。真实回环、Electron 实窗、全仓测试与独立跨模型双审未验，未关单。
+
+## <a id="u223"></a>U-223 · 右栏、抽屉、二级弹窗和管理列表分组卡（私仓 #6）
+
+部分页面仍以裸横线分组，团队员工列表、外部协作展开区与设置页层级不一致。按设计系统 2.0 每组共用一张 14px 卡，验收群成员与文件、员工详情、工作台、外部协作、团队及二级弹窗的边框、内分隔、滚动与亮暗主题，网格、气泡及既有设置卡保持原结构。
+
+**实施与复测**　先改设计系统，再让右栏、抽屉、二级弹窗和管理列表与设置共用卡片表面。员工整表共卡，外部协作展开内容留在当前行。复测时依次切换群成员、群文件和群设置，展开邀请、工具及协作管理，查看工作台与团队列表，滚动员工编辑和高级定时规则到末行，展开会话记忆与运行记录。首轮发现 WebKit 非表单弹窗正文缩为 40px、团队及折叠行缺分隔、搜索文件横溢 2px，已修正。
+
+**结果**　[WebKit 截图与记录](../dist/issue6-webkit/)使用进程内 WebView、真实组件与样式、合成资料和模拟 IPC，关闭弹窗与右栏进场动画。940×800 亮暗和 480×690 暗色各 32 个改后场景，共 114 张，另有 16 张改前截图。198 个可见卡片实例的 14px 圆角、1px 边框、16px 左右内边距、底色、无嵌套卡与无阴影检查通过，采样滚动面、分组卡未检出横向溢出。三页签标题与关闭按钮位置稳定。分隔线记录中的 primary-button 是分享导出、生成授权链接的动作按钮，未给按钮本体加分隔线。会话记忆展开后正文高 487px。
+
+**门禁**　Node 24.16.0，隔离资料，10 份定向套件 139/139，失败、取消、跳过均为 0。导入检查 408 个源文件通过，渲染构建 136 个模块通过。CSS 门禁报告群邀请展开区的 border-radius:0 不在令牌范围内，已移除该覆盖与原有独立圆角背景。按单次预算未复跑，构建记录对应清理前。未做 Electron 真机、真实 IPC、全仓测试或跨模型双审，未关单。

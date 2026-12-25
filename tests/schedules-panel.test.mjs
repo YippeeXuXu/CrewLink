@@ -30,7 +30,8 @@ test('U-196、U-197 · 定时任务网格保留配置、运行和重试，弹窗
   runInNewContext(outputFiles[0].text,{module,exports:module.exports,window,console,
     require:key=>key==='react' ? new Proxy(react,{get:(target,k)=>mounted ? hooks[k] : target[k]}) : load(key)});
   const render = fn => { mounted=true;cursor=0;try{return fn();}finally{mounted=false;} };
-  const panel = () => render(()=>module.exports.default({data}));
+  let headerAction;
+  const panel = () => render(()=>module.exports.default({data, pageActions: action => { headerAction = action; return null; }}));
   const find = (node,predicate) => {
     if (!node || typeof node!=='object') return;
     if (node.props && predicate(node)) return node;
@@ -43,7 +44,8 @@ test('U-196、U-197 · 定时任务网格保留配置、运行和重试，弹窗
   const deck = find(tree,n=>n.props.className==='settings-card-grid');
   const markup = renderToStaticMarkup(deck);
   assert.match(markup,/每个工作日 09:00.*默认管家/);
-  assert.match(markup,/class="primary-button"[^>]*>立即运行.*记录.*aria-haspopup="menu"/);
+  assert.doesNotMatch(markup, /class="primary-button"/);
+  assert.match(markup,/class="secondary-button"[^>]*>立即运行.*记录.*aria-haspopup="menu"/);
   assert.doesNotMatch(markup,/>编辑<|>删除</);
   const menu = find(deck,n=>n.props.label==='日报的更多操作');
   assert.deepEqual(Array.from(menu.props.children.filter(Boolean),b=>b.props.children),['编辑','删除']);
@@ -78,7 +80,10 @@ test('U-196、U-197 · 定时任务网格保留配置、运行和重试，弹窗
   assert.equal(target.messageId,'root');
   find(record,n=>n.props.children==='deliverables/进度.md').props.onClick();
   assert.equal(target.messageId,'file-reply');
-  find(tree,n=>n.props.children==='+ 新建定时任务').props.onClick();
+  assert.equal(find(tree,n=>n.props.children==='+ 新建定时任务'), undefined);
+  assert.equal(headerAction.props.children, '+ 新建定时任务');
+  assert.match(headerAction.props.className, /primary-button/);
+  headerAction.props.onClick();
   const editor=find(panel(),n=>n.type===module.exports.ScheduleEditor);
   const html=renderToStaticMarkup(editor);
   assert.match(html,/新建定时任务/);
@@ -93,7 +98,16 @@ test('U-196、U-197 · 定时任务网格保留配置、运行和重试，弹窗
   state.length=0;
   const draw=()=>render(()=>editor.type(editor.props));
   const field=name=>find(draw(),n=>n.props.name===name).props;
-  const preset=next=>find(draw(),n=>n.props.options?.some(o=>o.value==='custom')).props.onChange(next);
+  const frequency=()=>find(draw(),n=>n.props.options?.some(o=>o.value==='monthly')).props;
+  const preset=next=>next==='custom' ? find(draw(),n=>n.props.role==='switch').props.onChange({target:{checked:true}}) : frequency().onChange(next);
+  assert.deepEqual(Array.from(frequency().options,x=>x.label),['每天','每个工作日','每周','每月']);
+  assert.doesNotMatch(html.split('<details')[0],/Cron|时区|错过运行时/);
+  assert.match(html,/<details class="settings-disclosure"><summary>高级定时规则.*Cron.*时区.*错过运行时/s);
+  preset('monthly');
+  field('monthday').onChange('23');
+  preset('custom');
+  assert.equal(field('cronExpr').value,'0 9 23 * *');
+  preset('daily');
   field('time').onChange({target:{value:'17:43'}});
   preset('weekly');
   field('weekday').onChange('5');
@@ -118,4 +132,17 @@ test('U-196、U-197 · 定时任务网格保留配置、运行和重试，弹窗
   const create=calls.find(c=>c.channel==='schedules:create');
   assert.equal(create.payload.cronExpr,'0 9 * * 1-5');
   assert.equal(create.payload.roomId,'private:local-owner:owner:steward');
+  for (const [name,cron] of [['项目简报','0 9 * * *'],['待办汇总','0 17 * * 5'],['风险排查','0 9 * * 1']]) {
+    state.length=0;
+    state[0]=[];
+    const empty=panel();
+    const cards=find(empty,n=>n.props.className==='settings-card-grid');
+    assert.equal(cards.props.children.length,3);
+    await find(cards,n=>n.props['aria-label']==='启用'+name).props.onClick();
+    const payload=calls.findLast(c=>c.channel==='schedules:create').payload;
+    assert.equal(payload.title,name);
+    assert.equal(payload.cronExpr,cron);
+    assert.equal(payload.enabled,true);
+    assert.equal(payload.roomId,'private:local-owner:owner:steward');
+  }
 });
